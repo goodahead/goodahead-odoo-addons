@@ -17,7 +17,36 @@ STATE_DUPLICATE = "duplicate"
 STATE_FAILED = "failed"
 STATE_POSSIBLY_LOST = "possibly_lost"
 STATE_CLOSED = "closed"
+STATE_NOT_INVOICE = "not_invoice"
 STATE_PROCESSING = "processing"  # display only
+
+#: What a reader may say a document is when it is NOT a bill, and the label
+#: a person sees. A document of one of these kinds gets no bill; its record
+#: stops as "not_invoice" until a person closes it or bills it anyway.
+#: A receipt is not here: a paid receipt is booked like a bill.
+NOT_A_BILL_KINDS = {
+    "order_confirmation": "Order confirmation",
+    "quotation": "Quotation",
+    "contract": "Contract",
+    "delivery_note": "Delivery note",
+    "account_statement": "Account statement",
+    "payment_reminder": "Payment reminder",
+    "proforma_invoice": "Pro forma invoice",
+    "other_not_a_bill": "Other document, not a bill",
+}
+
+
+def not_a_bill_kind(data):
+    """The `NOT_A_BILL_KINDS` key ``data`` (invoice data) declares in
+    ``document_kind``, or None when it is a bill or says nothing. A reader
+    that does not classify (a structured e-invoice) never sets the key."""
+    if not isinstance(data, dict):
+        return None
+    kind = data.get("document_kind")
+    if not isinstance(kind, str):
+        return None
+    kind = kind.strip().lower()
+    return kind if kind in NOT_A_BILL_KINDS else None
 
 #: Settled = nothing more will happen to the record (glossary, ADR-0008).
 SETTLED_STATES = frozenset({STATE_IMPORTED, STATE_CLOSED})

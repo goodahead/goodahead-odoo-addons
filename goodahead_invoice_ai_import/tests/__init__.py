@@ -32,4 +32,5 @@ from . import test_ubl_generator
 from . import test_vendor_bill_count
 from . import test_vendor_identifiers
 from . import test_vendor_matcher
+from . import test_vendor_pick_and_not_invoice
 from . import test_vendor_suggestions

@@ -20,7 +20,7 @@ from odoo.addons.goodahead_invoice_import.lib import import_record as lifecycle
 
 from .common import ensure_purchase_journal
 
-STORED = ["waiting", "imported", "duplicate", "failed", "possibly_lost", "closed"]
+STORED = ["waiting", "imported", "duplicate", "failed", "possibly_lost", "closed", "not_invoice"]
 
 
 @tagged("post_install", "-at_install")

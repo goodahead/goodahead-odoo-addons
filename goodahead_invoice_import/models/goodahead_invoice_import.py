@@ -24,6 +24,7 @@ from ..lib.import_source import (
     OUTCOME_DUPLICATE,
     OUTCOME_FAILED,
     OUTCOME_IMPORTED,
+    OUTCOME_NOT_INVOICE,
     ImportResult,
     readers_in_order,
 )
@@ -61,6 +62,7 @@ STATE_SELECTION = [
     (lifecycle.STATE_FAILED, "Failed"),
     (lifecycle.STATE_POSSIBLY_LOST, "Possibly lost"),
     (lifecycle.STATE_CLOSED, "Closed without bill"),
+    (lifecycle.STATE_NOT_INVOICE, "Not an invoice"),
 ]
 
 #: The statuses that need an Accountant: counted by the systray.
@@ -68,6 +70,7 @@ ATTENTION_STATES = (
     lifecycle.STATE_FAILED,
     lifecycle.STATE_DUPLICATE,
     lifecycle.STATE_POSSIBLY_LOST,
+    lifecycle.STATE_NOT_INVOICE,
 )
 
 #: Not settled yet: the inbox's "Unsettled" filter.
@@ -76,6 +79,7 @@ UNSETTLED_STATES = (
     lifecycle.STATE_FAILED,
     lifecycle.STATE_DUPLICATE,
     lifecycle.STATE_POSSIBLY_LOST,
+    lifecycle.STATE_NOT_INVOICE,
 )
 
 
@@ -167,6 +171,19 @@ class GoodaheadInvoiceImport(models.Model):
         copy=False,
         help="Set by an Accountant to import this invoice although it looks "
         "like a duplicate.",
+    )
+    not_invoice_kind = fields.Selection(
+        list(lifecycle.NOT_A_BILL_KINDS.items()),
+        string="Document",
+        readonly=True,
+        copy=False,
+        help="What the reading found the document to be, when it is not a bill.",
+    )
+    not_invoice_override = fields.Boolean(
+        readonly=True,
+        copy=False,
+        help="Set by an Accountant to bill this document although the reading "
+        "found it is not an invoice.",
     )
     close_reason = fields.Text(readonly=True, copy=False)
     closed_by_id = fields.Many2one("res.users", string="Closed by", readonly=True, copy=False)
@@ -657,6 +674,81 @@ class GoodaheadInvoiceImport(models.Model):
                 continue
             record._enqueue_import(f"Invoice Import (duplicate override): {record.name}")
         return True
+
+    def action_import_not_invoice(self):
+        """"Create bill anyway" on a record the reading found is not a bill:
+        an Accountant says it is one. Imported from the stored reading, never
+        read again (it was paid for); the not-a-bill stop is skipped, the
+        duplicate rule still runs."""
+        wrong_state = self.filtered(lambda r: r.state != lifecycle.STATE_NOT_INVOICE)
+        if wrong_state:
+            raise UserError(
+                _(
+                    "Only imports found not to be invoices can be billed this way "
+                    "(%(names)s).",
+                    names=wrong_state._names_for_message(),
+                )
+            )
+        self._check_not_processing(_("import"))
+        for record in self:
+            record.write(
+                {
+                    "state": lifecycle.STATE_WAITING,
+                    "not_invoice_override": True,
+                    "error_message": False,
+                    "failure_kind": False,
+                }
+            )
+            record.message_post(
+                body=_("Marked to bill although the reading found it is not an invoice.")
+            )
+            stored = record._import_override_stored_data()
+            if stored is not None:
+                record._reimport_from_extraction(stored)
+                continue
+            record._enqueue_import(f"Invoice Import (not-an-invoice override): {record.name}")
+        return True
+
+    def _import_not_invoice_stop(self, invoice_data, extra_vals=None):
+        """The record stops as ``not_invoice`` when the reading says the
+        document is not a bill (an order confirmation, a contract...).
+        Returns an `ImportResult`, or None when the import may go on. Skipped
+        once an Accountant chose to bill it anyway."""
+        self.ensure_one()
+        if self.not_invoice_override:
+            return None
+        kind = lifecycle.not_a_bill_kind(invoice_data)
+        if not kind:
+            return None
+        vals = dict(extra_vals or {})
+        vals.update(
+            {
+                "state": lifecycle.STATE_NOT_INVOICE,
+                "not_invoice_kind": kind,
+                "error_message": False,
+                "failure_kind": False,
+            }
+        )
+        self.write(vals)
+        label = dict(self._fields["not_invoice_kind"]._description_selection(self.env))[kind]
+        self.message_post(
+            body=_(
+                "Not billed: the reading found this is not an invoice but: "
+                "%(kind)s. Close it without a bill, or create a bill anyway if it "
+                "is an invoice after all.",
+                kind=label,
+            )
+        )
+        _logger.info("Invoice Import %s [import.not_invoice]: %s", self.id, kind)
+        Move = self.env["account.move"]
+        return ImportResult(
+            OUTCOME_NOT_INVOICE,
+            move=Move,
+            duplicate_of=Move,
+            code="import.not_invoice",
+            message=_("Not an invoice: %s", label),
+            detail=f"NOT AN INVOICE: {kind}",
+        )
 
     def _import_override_stored_data(self):
         """The stored invoice data a duplicate override imports from, or None
@@ -1269,6 +1361,11 @@ class GoodaheadInvoiceImport(models.Model):
                 "extraction_data": json.dumps(data, indent=2, ensure_ascii=False),
                 **lifecycle.invoice_identity_values(data),
             }
+        # Before the validator: a contract or an order confirmation need not
+        # carry the totals a bill must.
+        stop = self._import_not_invoice_stop(data, extra_vals=stored)
+        if stop:
+            return stop
         try:
             self._import_validator()._validate_extraction(data)
         except InvoiceTotalsError as e:
@@ -1656,6 +1753,11 @@ class GoodaheadInvoiceImport(models.Model):
         # override re-imports from it), before any bill exists. Until
         # the core/source split a duplicate PDF became a second draft bill carrying core's
         # non-blocking "same reference" warning.
+        # Not a bill at all (an order confirmation, a contract...): stopped
+        # after the reading is kept, before the duplicate rule and the bill.
+        stop = self._import_not_invoice_stop(extracted)
+        if stop:
+            return stop
         if check_duplicate:
             stop = self._import_duplicate_stop(extracted, policy)
             if stop:
@@ -2106,6 +2208,9 @@ class GoodaheadInvoiceImport(models.Model):
         for record in self.search(domain, limit=limit, order="write_date desc"):
             if record.display_state == lifecycle.STATE_DUPLICATE:
                 detail = _("Duplicate of %s", record.duplicate_of_move_id.display_name or "?")
+            elif record.display_state == lifecycle.STATE_NOT_INVOICE:
+                kinds = dict(record._fields["not_invoice_kind"]._description_selection(self.env))
+                detail = _("Not an invoice: %s", kinds.get(record.not_invoice_kind, "?"))
             else:
                 detail = record.error_message or labels.get(record.display_state, "")
             imports.append(
