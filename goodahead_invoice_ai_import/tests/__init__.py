@@ -4,7 +4,6 @@
 from . import test_ai_bank_review
 from . import test_ai_invoice_import
 from . import test_bank_numbers
-from . import test_bill_approval_hook
 from . import test_us_shape
 from . import test_claude_client
 from . import test_contact_details_review

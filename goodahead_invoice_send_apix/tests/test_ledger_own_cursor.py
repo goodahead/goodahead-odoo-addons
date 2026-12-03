@@ -66,7 +66,7 @@ class TestLedgerOwnCursor(TransactionCase):
         finland = env.ref("base.fi")
         fiscal_country = company.account_fiscal_country_id
         company.write({
-            "company_registry": "0000009-2", "vat": "FI00000092", "street": "Esimerkkikatu 9",
+            "company_registry": "0000009-4", "vat": "FI00000094", "street": "Esimerkkikatu 9",
             "zip": "00100", "city": "Helsinki", "country_id": finland.id,
         })
         company.account_fiscal_country_id = fiscal_country
@@ -87,11 +87,11 @@ class TestLedgerOwnCursor(TransactionCase):
                 ["environment", "transfer_id", "transfer_key", "status", "sending_enabled",
                  "business_id", "send_paused_until"])[0]
         else:
-            connection = Connection.create({"company_id": company.id, "business_id": "0000009-2"})
+            connection = Connection.create({"company_id": company.id, "business_id": "0000009-4"})
             cls.created["connection"] = connection.id
         connection.write({
             "environment": "test", "transfer_id": "ZZ-TRANSFER-OWN", "transfer_key": "zz-key-own",
-            "business_id": "0000009-2", "status": "working", "sending_enabled": True,
+            "business_id": "0000009-4", "status": "working", "sending_enabled": True,
             "send_paused_until": False,
         })
         customer = env["res.partner"].create({

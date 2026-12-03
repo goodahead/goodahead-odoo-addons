@@ -8,6 +8,22 @@ that was installed at that version.
 
 ---
 
+19.0.1.13.0 — mass actions in the inbox.
+
+### Added
+
+- The inbox list's *Actions* menu has **Close without bill**, **Retry** and
+  **Reopen** for every selected record. After a switch from another
+  connector, the invoices booked before the switch come in as duplicates and
+  can now be closed together with one reason; for APIX records each package is
+  then marked received, so it is not listed again.
+- Each mass action checks the whole selection first and changes nothing when
+  one record does not qualify. Error messages name the first ten records and
+  count the rest. The close dialog says how many records it closes.
+- *Create bill anyway* stays on the form only: it books bills.
+
+---
+
 19.0.1.12.6 — product matching on newer Odoo 19.0 builds.
 
 ### Fixed

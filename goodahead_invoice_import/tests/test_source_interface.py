@@ -77,8 +77,8 @@ class TestSourceInterface(TransactionCase):
     def _data(self, number="ZZ-T4-1", **seller):
         seller_block = {
             "name": "ZZ Unknown Seller Oy",
-            "vat": "FI90000001",
-            "business_id": "9000000-1",
+            "vat": "FI90000003",
+            "business_id": "9000000-3",
             "country_code": "FI",
             "phone": None,
             "email": None,
@@ -199,7 +199,7 @@ class TestSourceInterface(TransactionCase):
     # -- the no-PDF path and AC-21 ------------------------------------------------
 
     def test_no_pdf_structured_import_builds_the_bill(self):
-        vendor = self._vendor("ZZ Known Vendor Oy", vat="FI90000001")
+        vendor = self._vendor("ZZ Known Vendor Oy", vat="FI90000003")
         record, result = self._import(self._data())
         self.assertIsInstance(result, ImportResult)
         self.assertEqual(result.outcome, "imported", record.error_message or "")
@@ -213,14 +213,14 @@ class TestSourceInterface(TransactionCase):
         self.assertAlmostEqual(move.amount_untaxed, 100.0, places=2)
         self.assertAlmostEqual(move.amount_total, 125.5, places=2)
         self.assertEqual(record.invoice_number_normalized, "ZZT41")
-        self.assertEqual(record.seller_vat, "FI90000001")
+        self.assertEqual(record.seller_vat, "FI90000003")
 
     def test_invoicing_user_without_contact_rights_gets_suggestions_not_a_failure(self):
         """An invoicing-only user (no Contact Creation) imports a bill whose
         vendor has an empty phone: the bill is imported, the vendor is not
         written (the ACL means something), and the fill becomes a suggestion
         for someone who can apply it — the import does not fail."""
-        vendor = self._vendor("ZZ Empty Phone Oy", vat="FI90000001")
+        vendor = self._vendor("ZZ Empty Phone Oy", vat="FI90000003")
         user = self.env["res.users"].create(
             {
                 "name": "ZZ Invoicing Only",
@@ -254,7 +254,7 @@ class TestSourceInterface(TransactionCase):
         records no AI usage and does not describe itself as an AI reading."""
         if "claude_api_key" in self.company._fields:
             self.company.sudo().claude_api_key = False
-        self._vendor("ZZ Keyless Vendor Oy", vat="FI90000001")
+        self._vendor("ZZ Keyless Vendor Oy", vat="FI90000003")
         record, result = self._import(self._data(number="ZZ-T4-KEYLESS"))
         self.assertEqual(result.outcome, "imported", record.error_message or "")
         for name in ("extraction_model", "input_tokens", "output_tokens"):
@@ -351,7 +351,7 @@ class TestSourceInterface(TransactionCase):
         self.assertIn("ZZ consulting", record.extraction_data)
 
     def test_an_imported_record_is_not_imported_twice(self):
-        self._vendor("ZZ Twice Vendor Oy", vat="FI90000001")
+        self._vendor("ZZ Twice Vendor Oy", vat="FI90000003")
         record, first = self._import(self._data(number="ZZ-T4-TWICE"))
         self.assertEqual(first.outcome, "imported")
         again = record._import_from_invoice_data(self._data(number="ZZ-T4-TWICE"), STRICT_POLICY)
@@ -383,12 +383,12 @@ class TestSourceInterface(TransactionCase):
         self.assertEqual(offered[0], weak[2], "ranked by posted bills")
         chatter = self._chatter(move)
         self.assertIn("ZZ Brand New Oy", chatter, "the seller details are listed")
-        self.assertIn("FI90000001", chatter)
+        self.assertIn("FI90000003", chatter)
 
         move.action_ai_create_vendor_from_extraction()
         self.assertEqual(self.Partner.search_count([]), before + 1)
         self.assertEqual(move.partner_id.name, "ZZ Brand New Oy")
-        self.assertEqual(move.partner_id.vat, "FI90000001")
+        self.assertEqual(move.partner_id.vat, "FI90000003")
 
     # -- AC-04b: weak identifiers only propose under the strict policy --------------
 
@@ -464,10 +464,10 @@ class TestSourceInterface(TransactionCase):
         self.assertEqual(result.move.partner_id, by_domain)
 
     def test_ac04b_vat_and_business_id_pointing_at_different_vendors(self):
-        by_vat = self._vendor("ZZ Vat Holder Oy", vat="FI91111111")
+        by_vat = self._vendor("ZZ Vat Holder Oy", vat="FI91111119")
         by_bid = self._vendor("ZZ Registry Holder Oy", company_registry="9222222-2")
         record, result = self._import(
-            self._data(number="ZZ-T4-CONFLICT", vat="FI91111111", business_id="9222222-2")
+            self._data(number="ZZ-T4-CONFLICT", vat="FI91111119", business_id="9222222-2")
         )
         self.assertEqual(result.outcome, "imported", record.error_message or "")
         move = result.move
@@ -487,17 +487,17 @@ class TestSourceInterface(TransactionCase):
     # -- AC-05: several vendor companies share the identifier -----------------------
 
     def test_ac05_duplicate_vendor_companies_are_all_offered_by_bills(self):
-        first = self._vendor("ZZ Dup Alpha Oy", vat="FI94444444")
-        second = self._vendor("ZZ Dup Beta Oy", vat="FI94444444")
-        third = self._vendor("ZZ Dup Gamma Oy", vat="FI94444444")
+        first = self._vendor("ZZ Dup Alpha Oy", vat="FI94444445")
+        second = self._vendor("ZZ Dup Beta Oy", vat="FI94444445")
+        third = self._vendor("ZZ Dup Gamma Oy", vat="FI94444445")
         # A contact under the first company carrying the same VAT is that
         # company, not a fourth vendor.
         self.Partner.create(
-            {"name": "ZZ Dup Alpha contact", "parent_id": first.id, "vat": "FI94444444"}
+            {"name": "ZZ Dup Alpha contact", "parent_id": first.id, "vat": "FI94444445"}
         )
         self._posted_bills(third, 2)
         self._posted_bills(second, 1)
-        record, result = self._import(self._data(number="ZZ-T4-AMBIG", vat="FI94444444"))
+        record, result = self._import(self._data(number="ZZ-T4-AMBIG", vat="FI94444445"))
         self.assertEqual(result.outcome, "imported", record.error_message or "")
         move = result.move
         self.assertFalse(move.partner_id, "none of them is picked silently")
@@ -506,8 +506,8 @@ class TestSourceInterface(TransactionCase):
         self.assertIn("matches more than one vendor", self._chatter(move))
 
     def test_ac05_more_than_three_strong_candidates_are_not_capped(self):
-        vendors = [self._vendor(f"ZZ Many {index} Oy", vat="FI95555555") for index in range(5)]
-        record, result = self._import(self._data(number="ZZ-T4-MANY", vat="FI95555555"))
+        vendors = [self._vendor(f"ZZ Many {index} Oy", vat="FI95555550") for index in range(5)]
+        record, result = self._import(self._data(number="ZZ-T4-MANY", vat="FI95555550"))
         self.assertEqual(result.outcome, "imported", record.error_message or "")
         self.assertFalse(result.move.partner_id)
         self.assertEqual(
@@ -533,9 +533,9 @@ class TestSourceInterface(TransactionCase):
 
     def test_vendor_decision_under_both_policies(self):
         Partner = self.env["res.partner"]
-        low = self._vendor("ZZ Decide Low Oy", vat="FI97777777", supplier_rank=1)
-        high = self._vendor("ZZ Decide High Oy", vat="FI97777777", supplier_rank=9)
-        seller = {"name": "ZZ Decide", "vat": "FI97777777", "country_code": "FI"}
+        low = self._vendor("ZZ Decide Low Oy", vat="FI97777771", supplier_rank=1)
+        high = self._vendor("ZZ Decide High Oy", vat="FI97777771", supplier_rank=9)
+        seller = {"name": "ZZ Decide", "vat": "FI97777771", "country_code": "FI"}
         strict = Partner._ai_vendor_decision(seller, company=self.company, policy=STRICT_POLICY)
         self.assertFalse(strict["vendor"])
         self.assertEqual(strict["reason"], "ambiguous")

@@ -248,4 +248,40 @@
         sequence="5"
         groups="account.group_account_user,account.group_account_manager"
     />
+
+    <!--
+        Mass actions: the list's Actions menu does to every selected record
+        what the form's button does to one. Each checks the whole selection
+        first and changes nothing if one record does not qualify.
+        "Create bill anyway" stays one at a time on purpose: it books bills.
+    -->
+    <record id="action_server_import_close" model="ir.actions.server">
+        <field name="name">Close without bill</field>
+        <field name="model_id" ref="model_goodahead_invoice_import"/>
+        <field name="binding_model_id" ref="model_goodahead_invoice_import"/>
+        <field name="binding_view_types">list</field>
+        <field name="group_ids" eval="[(4, ref('account.group_account_invoice'))]"/>
+        <field name="state">code</field>
+        <field name="code">action = records.action_open_close_dialog()</field>
+    </record>
+
+    <record id="action_server_import_retry" model="ir.actions.server">
+        <field name="name">Retry</field>
+        <field name="model_id" ref="model_goodahead_invoice_import"/>
+        <field name="binding_model_id" ref="model_goodahead_invoice_import"/>
+        <field name="binding_view_types">list</field>
+        <field name="group_ids" eval="[(4, ref('account.group_account_invoice'))]"/>
+        <field name="state">code</field>
+        <field name="code">records.action_retry_selected()</field>
+    </record>
+
+    <record id="action_server_import_reopen" model="ir.actions.server">
+        <field name="name">Reopen</field>
+        <field name="model_id" ref="model_goodahead_invoice_import"/>
+        <field name="binding_model_id" ref="model_goodahead_invoice_import"/>
+        <field name="binding_view_types">list</field>
+        <field name="group_ids" eval="[(4, ref('account.group_account_invoice'))]"/>
+        <field name="state">code</field>
+        <field name="code">records.action_reopen()</field>
+    </record>
 </odoo>

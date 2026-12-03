@@ -38,7 +38,8 @@ the core. The core then does the same for every source:
   is flagged *duplicate* with a link to the existing bill. An Accountant can
   *Create bill anyway* or *Close without bill*.
 - **Recovery.** Retry a failed record from its kept invoice data, close a
-  record without a bill (with a reason), reopen it.
+  record without a bill (with a reason), reopen it. Close without bill, Retry
+  and Reopen also work on many records at once from the list's *Actions* menu.
 - **Bill building.** Invoice data is turned into a Peppol BIS 3.0 document and
   decoded by Odoo's own `account_edi_ubl_cii` importer; expense categories set
   accounts on lines with no product.

@@ -21,10 +21,10 @@ class TestLikePatterns(TransactionCase):
             {
                 "name": "ZZ Wildcard Vendor Oy",
                 "is_company": True,
-                "vat": "FI99990001",
+                "vat": "FI99990007",
                 "supplier_rank": 99,
                 "country_id": cls.env.ref("base.fi").id,
-                "company_registry": "9999000-1",
+                "company_registry": "9999000-7",
             }
         )
 
@@ -32,18 +32,18 @@ class TestLikePatterns(TransactionCase):
         return self.Partner.with_context(active_test=False).search(domain) if domain else self.Partner
 
     def test_a_wildcard_vat_matches_nobody(self):
-        for vat in ("%", "FI%", "FI9999000_", "_I99990001", "%%%%"):
+        for vat in ("%", "FI%", "FI9999000_", "_I99990007", "%%%%"):
             with self.subTest(vat=vat):
                 found = self._found(self.Partner._ai_seller_vat_domain({"vat": vat}))
                 self.assertNotIn(self.vendor, found)
                 self.assertFalse(self.Partner._ai_find_vendor({"vat": vat}))
         # The control: the vendor's own VAT number still finds it, any case.
         self.assertIn(
-            self.vendor, self._found(self.Partner._ai_seller_vat_domain({"vat": "fi 9999 0001"}))
+            self.vendor, self._found(self.Partner._ai_seller_vat_domain({"vat": "fi 9999 0007"}))
         )
 
     def test_a_vat_number_of_the_wrong_shape_is_not_searched(self):
-        for vat in ("FI99990001; DROP", "<FI99990001>", "F", "x" * 40):
+        for vat in ("FI99990007; DROP", "<FI99990007>", "F", "x" * 40):
             with self.subTest(vat=vat):
                 self.assertEqual(self.Partner._ai_seller_vat_domain({"vat": vat}), [])
 
@@ -73,8 +73,8 @@ class TestLikePatterns(TransactionCase):
             with self.subTest(code=code):
                 self.assertIsNone(Move._ai_resolve_location("country_id", code))
         self.assertEqual(Move._ai_resolve_location("country_id", "fi"), self.env.ref("base.fi"))
-        domain = self.Partner._ai_vendor_registry_domain("9999000-1", "F_")
+        domain = self.Partner._ai_vendor_registry_domain("9999000-7", "F_")
         self.assertNotIn(self.vendor, self._found(domain))
         self.assertIn(
-            self.vendor, self._found(self.Partner._ai_vendor_registry_domain("9999000-1", "FI"))
+            self.vendor, self._found(self.Partner._ai_vendor_registry_domain("9999000-7", "FI"))
         )

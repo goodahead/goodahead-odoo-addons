@@ -488,9 +488,38 @@ class GoodaheadInvoiceImport(models.Model):
         )
         self._enqueue_import(f"AI Invoice Import (retry): {self.name}")
 
+    def action_retry_selected(self):
+        """The list's "Retry" action: retry every selected record, or none.
+        Every record is checked before anything is queued, so one record that
+        can't be retried leaves the whole selection as it was."""
+        blocked = self.filtered(
+            lambda r: r.move_id
+            or r.state not in (lifecycle.STATE_FAILED, lifecycle.STATE_WAITING)
+            or r.display_state == lifecycle.STATE_PROCESSING
+        )
+        if blocked:
+            raise UserError(
+                _(
+                    "Only failed or waiting imports without a vendor bill can be "
+                    "retried, and not while they are being imported: %(names)s.",
+                    names=blocked._names_for_message(),
+                )
+            )
+        for record in self:
+            record.action_retry()
+        return True
+
     # ------------------------------------------------------------------
     # Recovery actions
     # ------------------------------------------------------------------
+
+    def _names_for_message(self, limit=10):
+        """The records' names for an error message: the first `limit`, then
+        how many more — a mass action can select hundreds."""
+        names = ", ".join(self[:limit].mapped("display_name"))
+        if len(self) <= limit:
+            return names
+        return _("%(names)s and %(count)s more", names=names, count=len(self) - limit)
 
     def _check_not_processing(self, action_label):
         for record in self:
@@ -530,7 +559,7 @@ class GoodaheadInvoiceImport(models.Model):
                 _(
                     "Only unsettled imports can be closed; %(names)s already "
                     "is imported or closed.",
-                    names=", ".join(settled.mapped("display_name")),
+                    names=settled._names_for_message(),
                 )
             )
         self._check_not_processing(_("close"))
@@ -558,7 +587,7 @@ class GoodaheadInvoiceImport(models.Model):
             raise UserError(
                 _(
                     "Only imports closed without bill can be reopened (%(names)s).",
-                    names=", ".join(not_closed.mapped("display_name")),
+                    names=not_closed._names_for_message(),
                 )
             )
         with_bill = self.filtered("move_id")
@@ -567,7 +596,7 @@ class GoodaheadInvoiceImport(models.Model):
                 _(
                     "%(names)s already has a vendor bill linked; reopening would "
                     "import it a second time.",
-                    names=", ".join(with_bill.mapped("display_name")),
+                    names=with_bill._names_for_message(),
                 )
             )
         for record in self:
@@ -606,7 +635,7 @@ class GoodaheadInvoiceImport(models.Model):
                 _(
                     "Only imports flagged as duplicates can be imported anyway "
                     "(%(names)s).",
-                    names=", ".join(not_duplicate.mapped("display_name")),
+                    names=not_duplicate._names_for_message(),
                 )
             )
         self._check_not_processing(_("import"))
@@ -650,7 +679,7 @@ class GoodaheadInvoiceImport(models.Model):
                 _(
                     "Only imports shown as possibly lost can be imported this way "
                     "(%(names)s).",
-                    names=", ".join(not_lost.mapped("display_name")),
+                    names=not_lost._names_for_message(),
                 )
             )
         self._check_not_processing(_("import"))
