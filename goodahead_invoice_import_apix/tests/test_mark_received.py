@@ -204,6 +204,30 @@ class TestApixMarkReceived(TransactionCase):
         self.assertTrue(record.apix_mark_confirmed)
         self.assertEqual(self._marked(), [("S-M03", True)])
 
+    def test_mass_close_of_duplicates_marks_each_package(self):
+        """The list's "Close without bill" on many duplicates (a switch from
+        another connector finds bills that exist already): each package gets
+        its own mark, so the next run does not list them again."""
+        records = self.Import.browse()
+        for storage_id in ("S-M10", "S-M11", "S-M12"):
+            records |= self._record(storage_id)
+        records.sudo().write({"state": "duplicate"})
+        action = self.env.ref(
+            "goodahead_invoice_import.action_server_import_close"
+        ).with_context(
+            active_model=self.Import._name, active_ids=records.ids
+        ).run()
+        dialog = self.env["goodahead.invoice.import.close"].with_context(**action["context"])
+        dialog.create({"reason": "Booked before the switch"}).action_confirm()
+        self.assertEqual(set(records.mapped("state")), {"closed"})
+        for record in records:
+            mark = self._jobs(record, "apix-mark:")
+            self.assertEqual(len(mark), 1, record.apix_storage_id)
+            self._attempt(mark)
+        self.assertEqual(
+            sorted(self._marked()), [("S-M10", True), ("S-M11", True), ("S-M12", True)]
+        )
+
     def test_reopen_keeps_the_mark_and_clears_nothing(self):
         record = self._closed("S-M04")
         self._attempt(self._jobs(record, "apix-mark:"))

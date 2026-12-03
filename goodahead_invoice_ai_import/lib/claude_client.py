@@ -41,6 +41,7 @@ from odoo.addons.goodahead_invoice_import.lib.invoice_data import (  # noqa: F40
     nothing_was_printed,
     one_country_on_both_sides,
 )
+from odoo.addons.goodahead_invoice_import.lib.import_record import not_a_bill_kind
 
 _logger = logging.getLogger(__name__)
 
@@ -116,6 +117,38 @@ You must output valid JSON matching the schema below. Extract ALL data visible \
 in the document. Do not invent or hallucinate values — if a field is not present \
 in the document, use null. Never convert, reformat or "correct" an identifier or \
 an account number: copy exactly what is printed.
+
+DOCUMENT KIND. Answer this FIRST: IS THIS DOCUMENT A BILL AT ALL? Suppliers \
+also send documents that carry amounts but ask for no payment, and booking one \
+as a bill makes us pay for something not yet billed, or twice. Output \
+"document_kind" as exactly one of:
+- "invoice": a bill that asks us to pay — an invoice, a bill, a receipt for a \
+purchase already paid, a self-billing invoice.
+- "credit_note": a credit that reduces what we owe.
+- "order_confirmation": a supplier confirming an order ("Order confirmation", \
+"Tilausvahvistus", "Orderbekräftelse", "Auftragsbestätigung", "Ordrebekræftelse", \
+"Confirmation de commande").
+- "quotation": an offer or a quote ("Tarjous", "Offert", "Angebot", "Quote").
+- "contract": a contract, an agreement, terms of service ("Sopimus", "Avtal", \
+"Vertrag", "Agreement").
+- "delivery_note": a delivery or packing note ("Lähetysluettelo", "Följesedel", \
+"Lieferschein").
+- "account_statement": a statement listing several invoices and payments \
+("Tiliote", "Kontoutdrag", "Kontoauszug", "Statement of account").
+- "payment_reminder": a reminder about an invoice already sent ("Maksumuistutus", \
+"Betalningspåminnelse", "Zahlungserinnerung", "Mahnung").
+- "proforma_invoice": a pro forma invoice ("Proforma", "Pro forma").
+- "other_not_a_bill": any other document that asks for no payment.
+Decide from the document's OWN TITLE first, in whatever language — those are \
+examples, not a lookup table. Then from the evidence: a bill has an invoice \
+number and asks for payment (a due date, payment terms, a bank account to pay \
+into, a payment reference); a document that says "this is not an invoice", "an \
+invoice will follow" or "invoice to follow" is not a bill. ⚠️ An INVOICE that \
+quotes an order number, an order confirmation number, a contract number or a \
+delivery note number in its references is still an "invoice": references do \
+not change what the document is. When the title says invoice and the document \
+asks for payment, it is an "invoice". When it is not a bill, still fill every \
+other field you can read, and set "type" to "Invoice".
 
 DOCUMENT TYPE. Answer this question explicitly, before you extract anything \
 else: IS THIS DOCUMENT A BILL FOR MONEY WE OWE, OR A CREDIT THAT REDUCES WHAT \
@@ -367,6 +400,7 @@ listed below. Pick the single best match. If none fits well, use "other".
 
 Output JSON schema:
 {{
+  "document_kind": one of the values of the DOCUMENT KIND procedure above,
   "type": "Invoice" or "CreditNote", decided by the DOCUMENT TYPE procedure above,
   "invoice_number": "string",
   "issue_date": "YYYY-MM-DD resolved by the DATES procedure above, or null if it does not settle",
@@ -1111,6 +1145,12 @@ class ClaudeInvoiceExtractor(InvoiceDataValidator):
         # to keep a second copy of the PDF.
         if isinstance(data, dict):
             data[CURRENCY_MARKING_KEY] = currency_marking_verdict(pdf_bytes, data)
+
+        # A document that is not a bill (an order confirmation, a contract...)
+        # is not held to a bill's rules: it need carry no totals. The import
+        # stops it before any bill is built.
+        if not_a_bill_kind(data):
+            return {"data": data, "usage": usage}
 
         self._validate_extraction(data)
 

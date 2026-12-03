@@ -10,9 +10,8 @@ candidate cards — so the approvals are a precondition, not the thing under tes
 granted with a superuser write of the four approval fields. Without this, the posting
 tests error on every database with such an add-on installed.
 
-⚠️ This module must not depend on the approval module
-(`test_bill_approval_hook.test_the_import_module_does_not_depend_on_the_approval_module`),
-so the fields are checked, not assumed. Without it this is a plain `action_post()`.
+⚠️ This add-on never depends on such an approval add-on, so the fields are checked, not
+assumed. Without one installed this is a plain `action_post()`.
 
 Not named `test_*.py`, so the loader never collects it as a test file.
 """

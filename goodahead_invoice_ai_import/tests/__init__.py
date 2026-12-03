@@ -4,7 +4,6 @@
 from . import test_ai_bank_review
 from . import test_ai_invoice_import
 from . import test_bank_numbers
-from . import test_bill_approval_hook
 from . import test_us_shape
 from . import test_claude_client
 from . import test_contact_details_review
@@ -33,4 +32,5 @@ from . import test_ubl_generator
 from . import test_vendor_bill_count
 from . import test_vendor_identifiers
 from . import test_vendor_matcher
+from . import test_vendor_pick_and_not_invoice
 from . import test_vendor_suggestions

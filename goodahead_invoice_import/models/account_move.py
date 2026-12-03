@@ -8,9 +8,10 @@ import re
 from lxml import etree
 from markupsafe import Markup
 
-from odoo import _, api, fields, models
+from odoo import Command, _, api, fields, models
 from odoo.addons.base.models.res_bank import sanitize_account_number
 from odoo.exceptions import UserError, ValidationError
+from odoo.osv import expression
 from odoo.tools.float_utils import float_compare
 
 from ..lib.bank_numbers import (
@@ -282,6 +283,30 @@ class AccountMove(models.Model):
         help="There is a readable extraction on this bill carrying a seller "
         "name, so a contact could be created from it.",
     )
+
+    ai_can_match_products = fields.Boolean(
+        string="Can match products from the vendor's price list",
+        compute="_compute_ai_can_match_products",
+        help="A draft imported bill with a vendor, lines without a product and "
+        "the article codes read off the document: the vendor's price list may "
+        "give those lines their products.",
+    )
+
+    @api.depends("partner_id", "state", "invoice_line_ids.product_id")
+    def _compute_ai_can_match_products(self):
+        # Not stored: read while one form is open, like `ai_can_create_vendor`.
+        for move in self:
+            move.ai_can_match_products = bool(
+                move.partner_id
+                and move.state == "draft"
+                and move._origin.id
+                and move.is_purchase_document()
+                and move._ai_product_lines_without_product()
+                and any(
+                    isinstance(row, dict) and (row.get("product_code") or row.get("barcode"))
+                    for row in move._origin._ai_stored_extraction().get("lines") or []
+                )
+            )
 
     @api.depends("partner_id", "state")
     def _compute_ai_can_create_vendor(self):
@@ -2344,6 +2369,161 @@ class AccountMove(models.Model):
             if isinstance(data, dict):
                 return data
         return {}
+
+    # ------------------------------------------------------------------
+    # After a person picks the vendor: products, and the printed name
+    # ------------------------------------------------------------------
+
+    def _ai_product_lines_without_product(self):
+        return self.invoice_line_ids.filtered(
+            lambda line: line.display_type == "product" and not line.product_id
+        )
+
+    @staticmethod
+    def _ai_document_line_label(row):
+        """A document line's label as the generated document names it, which
+        is the bill line's label (see `ubl_generator`: name, then " - " and the
+        description when it adds anything)."""
+        name = row.get("name") or ""
+        description = row.get("description")
+        if description and description != name:
+            name = f"{name} - {description}" if name else description
+        return " ".join(str(name).split())
+
+    def _ai_match_products_from_vendor(self):
+        """Give each bill line that has no product the vendor's product, found
+        through the vendor's price list (`product.supplierinfo`) by the article
+        code the import kept from the document. Returns ``(matched, without)``:
+        the lines that got a product, and how many lines lacked one.
+
+        The import looks products up only through the vendor it recognised; a
+        bill whose vendor was picked by a person afterwards had nobody to look
+        them up for. This runs that lookup again, for the same codes and with
+        the same row-scoped rule (`_ai_vendor_supplierinfo_domain`), and
+        nothing wider: no internal references, no names.
+
+        🔴 THE DOCUMENT'S FIGURES STAY. Only the product is set, together with
+        the line's own description, quantity, price, discount and taxes in the
+        same write, so none of them is recomputed from the product. The
+        account follows the product, as it does when the import finds one.
+        A code that two products carry for this vendor matches neither.
+        Draft vendor bills only; lines that have a product are never touched."""
+        self.ensure_one()
+        targets = self._ai_product_lines_without_product()
+        if self.state != "draft" or not self.is_purchase_document() or not self.partner_id:
+            return self.env["account.move.line"], len(targets)
+        rows = [
+            row for row in (self._ai_stored_extraction().get("lines") or [])
+            if isinstance(row, dict)
+        ]
+        if not targets or not rows:
+            return self.env["account.move.line"], len(targets)
+
+        # Bill lines are matched to document lines by their label; when the
+        # bill has exactly as many product lines as the document, by position
+        # for a label that was edited.
+        product_lines = self.invoice_line_ids.filtered(
+            lambda line: line.display_type == "product"
+        ).sorted(lambda line: (line.sequence, line.id))
+        by_position = len(product_lines) == len(rows)
+        codes_by_label = {}
+        for row in rows:
+            codes_by_label.setdefault(self._ai_document_line_label(row), []).append(row)
+        # 🔴 EVERY bill line is paired with its document row first, the lines
+        # that have a product included: two "Item" rows (ART-A, ART-B) whose
+        # first line already carries product A must leave ART-B, not ART-A,
+        # for the second line. A document row goes to ONE bill line at most,
+        # whether it was taken by label or by position.
+        row_by_line = {}
+        used = set()
+        for position, line in enumerate(product_lines):
+            label = " ".join((line.name or "").split())
+            row = next(
+                (r for r in codes_by_label.get(label, []) if id(r) not in used), None
+            )
+            if row is None and by_position and id(rows[position]) not in used:
+                row = rows[position]
+            if row is not None:
+                used.add(id(row))
+                row_by_line[line.id] = row
+
+        Product = self.env["product.product"].with_company(self.company_id)
+        vendor = self.partner_id.commercial_partner_id
+        matched = self.env["account.move.line"]
+        for line in targets:
+            row = row_by_line.get(line.id)
+            if row is None:
+                continue
+            codes = (row.get("product_code"), row.get("barcode"))
+            domain = Product._ai_vendor_supplierinfo_domain(vendor.id, codes)
+            if domain is None:
+                continue
+            products = Product.search(
+                expression.AND([domain, Product._check_company_domain(self.company_id)]),
+                limit=2,
+            )
+            if len(products) != 1:
+                continue
+            vals = {
+                "product_id": products.id,
+                "name": line.name,
+                "quantity": line.quantity,
+                "price_unit": line.price_unit,
+                "discount": line.discount,
+                "tax_ids": [Command.set(line.tax_ids.ids)],
+            }
+            if line.product_uom_id:
+                vals["product_uom_id"] = line.product_uom_id.id
+            line.write(vals)
+            matched |= line
+        return matched, len(targets)
+
+    def action_ai_match_products(self):
+        """The bill's "Match products" button: look the lines' products up in
+        the vendor's price list, for a bill whose vendor was set after the
+        import (`_ai_match_products_from_vendor`)."""
+        for move in self:
+            move._ai_post_product_match(*move._ai_match_products_from_vendor())
+        return True
+
+    def _ai_post_product_match(self, matched, without):
+        """One chatter line saying what the vendor's price list gave."""
+        self.ensure_one()
+        if not without:
+            return
+        if matched:
+            body = _(
+                "%(matched)s of %(without)s lines without a product were matched "
+                "from %(vendor)s's price list.",
+                matched=len(matched),
+                without=without,
+                vendor=self.partner_id.commercial_partner_id.display_name,
+            )
+        else:
+            body = _(
+                "No line without a product could be matched from %(vendor)s's "
+                "price list: no product carries the line's article code for this "
+                "vendor (Purchase tab of the product, vendor and vendor product "
+                "code).",
+                vendor=self.partner_id.commercial_partner_id.display_name,
+            )
+        self.message_post(body=body)
+
+    def _ai_learn_printed_name(self, partner, extracted):
+        """Remember the seller name printed on this bill as a name of
+        ``partner`` when it differs from the partner's own, so the next bill
+        printing it finds the vendor at import. Returns the rows created."""
+        self.ensure_one()
+        Identifier = self.env["goodahead.partner.identifier"]
+        seller = (extracted or {}).get("seller") or {}
+        value = Identifier._normalise_name(seller.get("name") if isinstance(seller, dict) else None)
+        commercial = partner.commercial_partner_id
+        if not value or Identifier._normalise_name(commercial.name) == value:
+            return []
+        return Identifier._add_pairs(
+            {commercial.id: [("name", value)]},
+            source=_("Vendor picked on %s", self.display_name),
+        )
 
     def _ai_apply_vendor_data(self, partner, extracted, origin=None, automatic=False):
         """Fill the vendor's EMPTY fields from this invoice; queue the rest.

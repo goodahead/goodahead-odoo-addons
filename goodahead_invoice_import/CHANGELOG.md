@@ -8,6 +8,46 @@ that was installed at that version.
 
 ---
 
+18.0.1.14.0 — products after a vendor is picked; documents that are not bills.
+
+### Added
+
+- **Products when the vendor is picked.** Choosing a vendor from the
+  suggested candidates now looks the bill's lines up in that vendor's price
+  list (the product's vendor rows and vendor product codes), by the article
+  codes the import kept. Only lines without a product get one; quantity,
+  price, discount and taxes stay as on the invoice. A code two products carry
+  for the vendor matches neither. The chatter says how many lines matched.
+- A **Match products** link on a draft imported bill does the same when the
+  vendor was set by hand.
+- **The printed name is remembered.** When the printed seller name differs
+  from the picked vendor's ("Northwind Furniture" for "Northwind Furniture AB"), it is
+  stored as the vendor's *printed name* identifier, and the vendor's next bill
+  is recognised at import, after the exact name and never before it. A name
+  learned for two vendors matches neither.
+- **Not an invoice.** A new import status for a document the reading found is
+  not a bill (order confirmation, contract...): no bill is created, it counts
+  as needing attention, and it can be closed without a bill (also from the
+  list) or billed anyway with **Create bill anyway**.
+
+---
+
+18.0.1.13.0 — mass actions in the inbox.
+
+### Added
+
+- The inbox list's *Actions* menu has **Close without bill**, **Retry** and
+  **Reopen** for every selected record. After a switch from another
+  connector, the invoices booked before the switch come in as duplicates and
+  can now be closed together with one reason; for APIX records each package is
+  then marked received, so it is not listed again.
+- Each mass action checks the whole selection first and changes nothing when
+  one record does not qualify. Error messages name the first ten records and
+  count the rest. The close dialog says how many records it closes.
+- *Create bill anyway* stays on the form only: it books bills.
+
+---
+
 18.0.1.12.5 — security fixes.
 
 ### Security

@@ -10,6 +10,10 @@
             <form string="Close without bill">
                 <field name="import_ids" invisible="1"/>
                 <field name="is_apix" invisible="1"/>
+                <p invisible="import_count &lt; 2">
+                    <field name="import_count" readonly="1" class="fw-bold"/>
+                    imports will be closed with the same reason.
+                </p>
                 <p class="text-muted">
                     No vendor bill will be created. The import keeps its files
                     and data and can be reopened.

@@ -206,17 +206,17 @@ class GoodaheadPartnerIdentifier(models.Model):
         string="Partner",
     )
     kind = fields.Selection(
-        [("phone", "Phone"), ("domain", "Domain")],
+        [("phone", "Phone"), ("domain", "Domain"), ("name", "Printed name")],
         required=True,
         index=True,
     )
     value = fields.Char(
         required=True,
         index=True,
-        help="Always stored NORMALISED: the last ten digits of a phone, or a "
-        "lower-case host name. A value stored in any other shape matches "
-        "nothing, because the import normalises what it reads off the invoice "
-        "before it looks.",
+        help="Always stored NORMALISED: the last ten digits of a phone, a "
+        "lower-case host name, or a printed name in lower case with single "
+        "spaces. A value stored in any other shape matches nothing, because "
+        "the import normalises what it reads off the invoice before it looks.",
     )
     source = fields.Char(
         help="Where this row came from, in words — 'AI import INV0001', "
@@ -232,6 +232,23 @@ class GoodaheadPartnerIdentifier(models.Model):
             "This partner already carries that identifier.",
         ),
     ]
+
+    @api.model
+    def _normalise_name(self, value):
+        """A printed vendor name as a "name" row stores it: lower case
+        (`casefold`), single spaces, no surrounding punctuation; None when
+        fewer than three letters or digits are left.
+
+        A name row is LEARNED, never seeded: it is written when a person picks
+        the vendor for a bill whose printed name did not match ("Venture
+        Design" for "Northwind Furniture AB"), so the next bill printing the same
+        name finds that vendor."""
+        if not isinstance(value, str):
+            return None
+        text = " ".join(value.split()).casefold().strip(" .,;:-")
+        if sum(ch.isalnum() for ch in text) < 3:
+            return None
+        return text
 
     @api.model
     def _normalise_phone(self, value):

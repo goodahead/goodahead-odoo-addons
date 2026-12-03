@@ -422,7 +422,7 @@ class TestInboxScreens(ScreenHelpers, TransactionCase):
         self.assertEqual(section["action"]["res_model"], "goodahead.invoice.import")
         self.assertEqual(
             section["action"]["domain"],
-            [["display_state", "in", ["failed", "duplicate", "possibly_lost"]]],
+            [["display_state", "in", ["failed", "duplicate", "possibly_lost", "not_invoice"]]],
         )
         self.assertEqual(section["item_action"]["res_model"], "goodahead.invoice.import")
 
