@@ -37,8 +37,19 @@ the core. The core then does the same for every source:
   number (ignoring case, spaces and separators) stops the import. The record
   is flagged *duplicate* with a link to the existing bill. An Accountant can
   *Create bill anyway* or *Close without bill*.
+- **Not an invoice.** When the reader says the document is not a bill (an
+  order confirmation, a contract, a pro forma...), no bill is created; the
+  record waits as *Not an invoice* until an Accountant closes it or uses
+  *Create bill anyway*.
+- **Picking the vendor afterwards.** When a person picks the vendor of a bill
+  the import did not recognise, the lines without a product are looked up in
+  that vendor's price list by their article codes (prices and taxes stay as
+  on the invoice), and the printed seller name is remembered so the vendor's
+  next bill is recognised at import. *Match products* on the bill does the
+  lookup when the vendor was set by hand.
 - **Recovery.** Retry a failed record from its kept invoice data, close a
-  record without a bill (with a reason), reopen it.
+  record without a bill (with a reason), reopen it. Close without bill, Retry
+  and Reopen also work on many records at once from the list's *Actions* menu.
 - **Bill building.** Invoice data is turned into a Peppol BIS 3.0 document and
   decoded by Odoo's own `account_edi_ubl_cii` importer; expense categories set
   accounts on lines with no product.

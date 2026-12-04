@@ -211,9 +211,22 @@ class TestSourceDispatch(TransactionCase):
 
     def test_inline_parts_are_not_attachments(self):
         files = self.Import._mail_intake_files(
-            {"attachments": [("logo.png", b"\x89PNG", {"cid": "logo@zz"}), ("x.pdf", TINY_PDF)]}
+            {
+                "body": '<p>Regards</p><img src="cid:logo@zz">',
+                "attachments": [("logo.png", b"\x89PNG", {"cid": "logo@zz"}), ("x.pdf", TINY_PDF)],
+            }
         )
         self.assertEqual(self._names(files), ["x.pdf"])
+
+    def test_a_content_id_the_body_does_not_show_is_an_attachment(self):
+        """Apple Mail and Outlook give every attachment a Content-ID."""
+        files = self.Import._mail_intake_files(
+            {
+                "body": "<p>Invoice attached</p>",
+                "attachments": [("x.pdf", TINY_PDF, {"cid": "x@zz"}), ("y.png", b"\x89PNG", {"cid": "y@zz"})],
+            }
+        )
+        self.assertEqual(self._names(files), ["x.pdf", "y.png"])
 
     # -- the job: dispatched on the stored reader --------------------------------
 

@@ -16,7 +16,7 @@
                 <!-- The status users see is derived from the job. -->
                 <field name="display_state" widget="badge"
                     decoration-info="display_state == 'waiting'"
-                    decoration-warning="display_state in ('processing', 'duplicate', 'possibly_lost')"
+                    decoration-warning="display_state in ('processing', 'duplicate', 'possibly_lost', 'not_invoice')"
                     decoration-success="display_state == 'imported'"
                     decoration-danger="display_state == 'failed'"
                     decoration-muted="display_state == 'closed'"
@@ -50,7 +50,7 @@
                 <field name="move_id"/>
                 <field name="company_id" groups="base.group_multi_company"/>
                 <filter name="unsettled" string="Unsettled"
-                        domain="[('state', 'in', ('waiting', 'failed', 'duplicate', 'possibly_lost'))]"/>
+                        domain="[('state', 'in', ('waiting', 'failed', 'duplicate', 'possibly_lost', 'not_invoice'))]"/>
                 <separator/>
                 <filter name="failed" string="Failed"
                         domain="[('state', '=', 'failed')]"/>
@@ -58,6 +58,8 @@
                         domain="[('state', '=', 'duplicate')]"/>
                 <filter name="possibly_lost" string="Possibly lost"
                         domain="[('state', '=', 'possibly_lost')]"/>
+                <filter name="not_invoice" string="Not an invoice"
+                        domain="[('state', '=', 'not_invoice')]"/>
                 <filter name="processing_too_long" string="Processing too long"
                         domain="[('processing_stale', '=', True)]"/>
                 <separator/>
@@ -105,6 +107,13 @@
                         invisible="state != 'duplicate' or display_state == 'processing'"
                     />
                     <button
+                        name="action_import_not_invoice"
+                        type="object"
+                        string="Create bill anyway"
+                        class="btn-primary"
+                        invisible="state != 'not_invoice' or display_state == 'processing'"
+                    />
+                    <button
                         name="action_import_possibly_lost"
                         type="object"
                         string="Import"
@@ -150,6 +159,13 @@
                     This invoice looks like one that already has a bill:
                     <field name="duplicate_of_move_id" readonly="1"/>.
                     Create the bill anyway if it really is a second invoice, or close it without a bill.
+                </div>
+                <div name="banner_not_invoice" class="alert alert-warning mb-0" role="alert"
+                     invisible="state != 'not_invoice'">
+                    The reading found this is not an invoice:
+                    <field name="not_invoice_kind" readonly="1"/>.
+                    No bill was created. Close it without a bill, or create the bill
+                    anyway if it is an invoice after all.
                 </div>
                 <div name="banner_possibly_lost" class="alert alert-warning mb-0" role="alert"
                      invisible="state != 'possibly_lost'">
@@ -248,4 +264,40 @@
         sequence="5"
         groups="account.group_account_user,account.group_account_manager"
     />
+
+    <!--
+        Mass actions: the list's Actions menu does to every selected record
+        what the form's button does to one. Each checks the whole selection
+        first and changes nothing if one record does not qualify.
+        "Create bill anyway" stays one at a time on purpose: it books bills.
+    -->
+    <record id="action_server_import_close" model="ir.actions.server">
+        <field name="name">Close without bill</field>
+        <field name="model_id" ref="model_goodahead_invoice_import"/>
+        <field name="binding_model_id" ref="model_goodahead_invoice_import"/>
+        <field name="binding_view_types">list</field>
+        <field name="group_ids" eval="[(4, ref('account.group_account_invoice'))]"/>
+        <field name="state">code</field>
+        <field name="code">action = records.action_open_close_dialog()</field>
+    </record>
+
+    <record id="action_server_import_retry" model="ir.actions.server">
+        <field name="name">Retry</field>
+        <field name="model_id" ref="model_goodahead_invoice_import"/>
+        <field name="binding_model_id" ref="model_goodahead_invoice_import"/>
+        <field name="binding_view_types">list</field>
+        <field name="group_ids" eval="[(4, ref('account.group_account_invoice'))]"/>
+        <field name="state">code</field>
+        <field name="code">records.action_retry_selected()</field>
+    </record>
+
+    <record id="action_server_import_reopen" model="ir.actions.server">
+        <field name="name">Reopen</field>
+        <field name="model_id" ref="model_goodahead_invoice_import"/>
+        <field name="binding_model_id" ref="model_goodahead_invoice_import"/>
+        <field name="binding_view_types">list</field>
+        <field name="group_ids" eval="[(4, ref('account.group_account_invoice'))]"/>
+        <field name="state">code</field>
+        <field name="code">records.action_reopen()</field>
+    </record>
 </odoo>

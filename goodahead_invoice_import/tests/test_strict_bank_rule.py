@@ -60,7 +60,7 @@ class TestStrictBankRule(TransactionCase):
             {
                 "name": "ZZ Bank Rule Vendor Oy",
                 "is_company": True,
-                "vat": "FI90000001",
+                "vat": "FI90000003",
                 "country_id": cls.fi.id,
             }
         )

@@ -38,6 +38,9 @@ CONFLICT_FIRST_MATCH = "first_match"
 OUTCOME_IMPORTED = "imported"
 OUTCOME_DUPLICATE = "duplicate"
 OUTCOME_FAILED = "failed"
+#: The reader says the document is not a bill (an order confirmation, a
+#: contract...): no bill, the record waits for a person.
+OUTCOME_NOT_INVOICE = "not_invoice"
 
 
 @dataclass(frozen=True)

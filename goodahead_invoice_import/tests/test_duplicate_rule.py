@@ -55,7 +55,7 @@ class TestDuplicateRule(TransactionCase):
                 "name": "ZZ Duplicate Vendor Oy",
                 "is_company": True,
                 "country_id": cls.fi.id,
-                "vat": "FI98000001",
+                "vat": "FI98000008",
             }
         )
 
@@ -64,8 +64,8 @@ class TestDuplicateRule(TransactionCase):
     def _data(self, number="INV-001", **seller):
         seller_block = {
             "name": "ZZ Duplicate Vendor Oy",
-            "vat": "FI98000001",
-            "business_id": "9800000-1",
+            "vat": "FI98000008",
+            "business_id": "9800000-8",
             "country_code": "FI",
         }
         seller_block.update(seller)
@@ -204,7 +204,7 @@ class TestDuplicateRule(TransactionCase):
         """Two vendor companies share the VAT number, so the strict policy
         matches nobody; the earlier bill's partner carries the seller's VAT."""
         twin = self.Partner.create(
-            {"name": "ZZ Duplicate Vendor Twin Oy", "is_company": True, "vat": "FI98000001"}
+            {"name": "ZZ Duplicate Vendor Twin Oy", "is_company": True, "vat": "FI98000008"}
         )
         decision = self.env["res.partner"]._ai_vendor_decision(
             self._data()["seller"], company=self.company, policy=STRICT_POLICY
@@ -339,14 +339,14 @@ class TestDuplicateRule(TransactionCase):
 
     def test_seller_vat_is_stored_normalised_and_finds_the_earlier_record(self):
         first, result = self._import(
-            self._data(number="ZZ-NV-1", vat="fi 9800 0001")
+            self._data(number="ZZ-NV-1", vat="fi 9800 0008")
         )
         self.assertEqual(result.outcome, "imported", first.error_message or "")
-        self.assertEqual(first.seller_vat, "FI98000001")
+        self.assertEqual(first.seller_vat, "FI98000008")
         first.move_id.ref = "changed by hand"
         second = self.Import.create({"name": "zz.pdf", "company_id": self.company.id})
         found = second._import_duplicate_earlier_record(
-            "ZZNV1", "in_invoice", self.Partner.browse(), "FI98000001", []
+            "ZZNV1", "in_invoice", self.Partner.browse(), "FI98000008", []
         )
         self.assertEqual(found, first.move_id)
 
@@ -357,7 +357,7 @@ class TestDuplicateRule(TransactionCase):
         record = self.Import.create({"name": "zz.pdf", "company_id": self.company.id})
         for vendor, vat, registry in (
             (self.vendor, "", []),
-            (self.Partner.browse(), "FI98000001", ["9800000-1"]),
+            (self.Partner.browse(), "FI98000008", ["9800000-8"]),
         ):
             query = record._import_duplicate_bill_query(
                 "INV001", "in_invoice", vendor, vat, registry

@@ -75,61 +75,61 @@ class TestFixBusinessId(SendApixCommon):
     def test_empty_business_id_is_filled_on_the_commercial_partner(self):
         move = self._make_invoice(customer=self.desk)
         wizard = self._wizard(self.accountant, move_id=move.id)
-        self._lookup_and_pick(wizard, _found("1234567-8"))
+        self._lookup_and_pick(wizard, _found("1234567-1"))
         self.assertFalse(self.customer_none.company_registry, "nothing before Save")
         wizard.action_save()
-        self.assertEqual(self.customer_none.company_registry, "1234567-8")
+        self.assertEqual(self.customer_none.company_registry, "1234567-1")
         # written to the commercial partner; the ERP syncs this commercial
         # field down to its contacts
-        self.assertEqual(self.desk.company_registry, "1234567-8")
+        self.assertEqual(self.desk.company_registry, "1234567-1")
         self.assertFalse(self.customer_none.vat, "the VAT box was off")
         self.assertFalse(self.desk.vat)
 
     def test_an_existing_business_id_is_never_overwritten(self):
-        self.customer_none.company_registry = "0000004-1"
+        self.customer_none.company_registry = "0000004-3"
         move = self._make_invoice(customer=self.customer_none)
         wizard = self._wizard(self.accountant, move_id=move.id)
-        self._lookup_and_pick(wizard, _found("1234567-8"))
+        self._lookup_and_pick(wizard, _found("1234567-1"))
         wizard.action_save()
-        self.assertEqual(self.customer_none.company_registry, "0000004-1")
+        self.assertEqual(self.customer_none.company_registry, "0000004-3")
 
     def test_vat_box_offered_only_for_a_finnish_business_id_and_an_empty_vat(self):
         move = self._make_invoice(customer=self.customer_none)
         wizard = self._wizard(self.accountant, move_id=move.id)
         self.assertFalse(wizard.vat_offer, "nothing found yet")
-        self._lookup_and_pick(wizard, _found("1234567-8"))
+        self._lookup_and_pick(wizard, _found("1234567-1"))
         self.assertTrue(wizard.vat_offer)
         self.assertFalse(wizard.set_vat, "off by default")
-        self.assertEqual(wizard.vat_proposal, "FI12345678")
+        self.assertEqual(wizard.vat_proposal, "FI12345671")
         # not a Finnish Business ID: no offer
         other = self._wizard(self.accountant, move_id=move.id)
         self._lookup_and_pick(other, _found("DE123456789"))
         self.assertFalse(other.vat_offer)
         # the target already has a VAT number: no offer
-        self.customer_none.vat = "FI00000041"
+        self.customer_none.vat = "FI00000043"
         third = self._wizard(self.accountant, move_id=move.id)
-        self._lookup_and_pick(third, _found("1234567-8"))
+        self._lookup_and_pick(third, _found("1234567-1"))
         self.assertFalse(third.vat_offer)
 
     def test_vat_box_on_sets_the_vat_number(self):
         move = self._make_invoice(customer=self.desk)
         wizard = self._wizard(self.accountant, move_id=move.id)
-        self._lookup_and_pick(wizard, _found("1234567-8"))
+        self._lookup_and_pick(wizard, _found("1234567-1"))
         wizard.set_vat = True
         wizard.action_save()
-        self.assertEqual(self.customer_none.vat, "FI12345678")
-        self.assertEqual(self.customer_none.company_registry, "1234567-8")
+        self.assertEqual(self.customer_none.vat, "FI12345671")
+        self.assertEqual(self.customer_none.company_registry, "1234567-1")
         # the ERP syncs the commercial partner's VAT number to its contacts
-        self.assertEqual(self.desk.vat, "FI12345678")
+        self.assertEqual(self.desk.vat, "FI12345671")
 
     def test_vat_box_never_overwrites_a_vat_number(self):
         move = self._make_invoice(customer=self.customer_none)
         wizard = self._wizard(self.accountant, move_id=move.id)
-        self._lookup_and_pick(wizard, _found("1234567-8"))
+        self._lookup_and_pick(wizard, _found("1234567-1"))
         wizard.set_vat = True  # ticked over RPC although not offered later
-        self.customer_none.vat = "FI00000041"
+        self.customer_none.vat = "FI00000043"
         wizard.action_save()
-        self.assertEqual(self.customer_none.vat, "FI00000041")
+        self.assertEqual(self.customer_none.vat, "FI00000043")
 
     def test_entry_by_hand_fills_nothing(self):
         move = self._make_invoice(customer=self.customer_none)
@@ -164,18 +164,18 @@ class TestFixBusinessId(SendApixCommon):
 
     def test_contact_mode_fills_the_commercial_partner(self):
         wizard = self._wizard(self.writer, target_partner_id=self.desk.id)
-        self._lookup_and_pick(wizard, _found("1234567-8"))
+        self._lookup_and_pick(wizard, _found("1234567-1"))
         wizard.set_vat = True
         wizard.action_save()
         self.assertEqual(self.desk.edicode, "003712345678")
-        self.assertEqual(self.customer_none.company_registry, "1234567-8")
-        self.assertEqual(self.customer_none.vat, "FI12345678")
+        self.assertEqual(self.customer_none.company_registry, "1234567-1")
+        self.assertEqual(self.customer_none.vat, "FI12345671")
 
     def test_contact_mode_refused_without_the_right_to_change_contacts(self):
         wizard = self.env[FIX].sudo().create({
             "target_partner_id": self.desk.id, "lookup_company_id": self.company.id,
         }).with_user(self.accountant).sudo(False)
-        self._lookup_and_pick(wizard.sudo(), _found("1234567-8"))
+        self._lookup_and_pick(wizard.sudo(), _found("1234567-1"))
         wizard.sudo().set_vat = True
         with self.assertRaises(AccessError):
             wizard.action_save()
@@ -187,16 +187,16 @@ class TestFixBusinessId(SendApixCommon):
     def test_company_mode_fills_the_company_when_empty(self):
         self.company_b.write({"company_registry": False, "vat": False})
         wizard = self._wizard(self.admin, target_company_id=self.company_b.id)
-        self._lookup_and_pick(wizard, _found("1234567-8", name="ZZ Second Company Oy"))
+        self._lookup_and_pick(wizard, _found("1234567-1", name="ZZ Second Company Oy"))
         self.assertTrue(wizard.vat_offer)
         wizard.set_vat = True
         wizard.action_save()
-        self.assertEqual(self.company_b.company_registry, "1234567-8")
-        self.assertEqual(self.company_b.vat, "FI12345678")
+        self.assertEqual(self.company_b.company_registry, "1234567-1")
+        self.assertEqual(self.company_b.vat, "FI12345671")
 
     def test_company_mode_keeps_an_existing_business_id(self):
         wizard = self._wizard(self.admin, target_company_id=self.company_b.id)
-        self._lookup_and_pick(wizard, _found("1234567-8", name="ZZ Second Company Oy"))
+        self._lookup_and_pick(wizard, _found("1234567-1", name="ZZ Second Company Oy"))
         self.assertFalse(wizard.vat_offer, "the company has a VAT number")
         wizard.action_save()
         self.assertEqual(self.company_b.company_registry, "0000003-5")

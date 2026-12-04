@@ -219,14 +219,12 @@ class AccountEdiCommon(models.AbstractModel):
             )
             return Partner, [Partner._ai_refused_vendor_message(partner, reason)]
 
-        # Core's own create guard. Where it cannot fire, there is nothing left
-        # here to suppress and core's behaviour is the right behaviour.
-        if not (name and vat):
-            return super()._import_partner(
-                company_id, name, phone, email, vat, **kwargs
-            )
-
-        if partner:
+        # 🔴 NOT GATED ON THE VAT ANY MORE. Without a name no build of core
+        # creates, so core's behaviour is right there. 18.0 builds from
+        # December 2026 (odoo/odoo 7c463806c4) create from the NAME ALONE, and
+        # a forward port to 19.0 would do the same: a guard that waved every
+        # VAT-less document through to core would then let core invent.
+        if not name or partner:
             return super()._import_partner(
                 company_id, name, phone, email, vat, **kwargs
             )

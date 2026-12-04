@@ -422,7 +422,7 @@ class TestInboxScreens(ScreenHelpers, TransactionCase):
         self.assertEqual(section["action"]["res_model"], "goodahead.invoice.import")
         self.assertEqual(
             section["action"]["domain"],
-            [["display_state", "in", ["failed", "duplicate", "possibly_lost"]]],
+            [["display_state", "in", ["failed", "duplicate", "possibly_lost", "not_invoice"]]],
         )
         self.assertEqual(section["item_action"]["res_model"], "goodahead.invoice.import")
 
@@ -476,7 +476,7 @@ class TestInboxScreens(ScreenHelpers, TransactionCase):
         return bill
 
     def test_create_vendor_on_a_strict_bill_never_links_an_identifier_sharer(self):
-        vat = "FI90001414"
+        vat = "FI90001428"
         established, other = self._shared_vat_vendors(vat)
         bill = self._imported_bill("ZZ Brand New Seller Oy", vat)
         with patch.object(
@@ -494,9 +494,9 @@ class TestInboxScreens(ScreenHelpers, TransactionCase):
 
     def test_create_vendor_on_a_strict_bill_links_a_unique_vat_match(self):
         vendor = self.env["res.partner"].create(
-            {"name": "ZZ Only Vendor Oy", "is_company": True, "vat": "FI90001415"}
+            {"name": "ZZ Only Vendor Oy", "is_company": True, "vat": "FI90001436"}
         )
-        bill = self._imported_bill("ZZ Only Vendor Oy", "FI90001415")
+        bill = self._imported_bill("ZZ Only Vendor Oy", "FI90001436")
         with patch.object(
             type(self.Import), "_import_reader_policy", lambda self: STRICT_POLICY
         ):
@@ -504,7 +504,7 @@ class TestInboxScreens(ScreenHelpers, TransactionCase):
         self.assertEqual(bill.partner_id, vendor)
 
     def test_create_vendor_on_an_ai_bill_is_unchanged(self):
-        vat = "FI90001416"
+        vat = "FI90001444"
         established, other = self._shared_vat_vendors(vat)
         bill = self._imported_bill("ZZ Brand New Seller Oy", vat)
         # The default policy, or the AI reader's when that add-on is installed:

@@ -7,6 +7,22 @@ says otherwise.
 
 ---
 
+19.0.4.3.0 — documents that are not bills.
+
+### Added
+
+- The reading first decides whether the document is a bill at all
+  (`document_kind`): an order confirmation, a quotation, a contract, a
+  delivery note, an account statement, a payment reminder or a pro forma
+  invoice is not. Such a document gets no bill; its import record stops as
+  **Not an invoice** (see `goodahead_invoice_import` 19.0.1.14.0). An invoice
+  that quotes an order or contract number in its references is still an
+  invoice.
+- A document that is not a bill is not held to a bill's checks (it need carry
+  no totals) and no e-invoice document is generated for it.
+
+---
+
 19.0.4.2.4 — security fixes.
 
 ### Security

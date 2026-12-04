@@ -404,17 +404,16 @@ class TestTheLegacyCreateIsSuppressed(_SuppressionHarness):
         )
         self.assertEqual(self._partner_count(), before)
 
-    def test_a_document_with_no_tax_id_is_left_entirely_to_core(self):
-        """The override intervenes only where core could invent. With no VAT
-        core's own guard already declines, so `super()` runs untouched and the
-        logs are core's."""
+    def test_a_document_with_no_tax_id_invents_no_vendor_either(self):
+        """A core that creates from the name alone (18.0 since odoo/odoo
+        7c463806c4) is stopped too: no VAT is no reason to let core run."""
         before = self._partner_count()
 
         partner, logs = self._import_partner(vat=None)
 
         self.assertFalse(partner)
         self.assertEqual(self._partner_count(), before)
-        self.assertIn("Could not retrieve partner with details", " ".join(logs))
+        self.assertIn("No existing vendor matched", " ".join(logs))
 
 
 @skip_unless_profile(PROFILE_SEARCH_PLAN)
