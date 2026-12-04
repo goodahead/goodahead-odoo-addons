@@ -255,9 +255,11 @@ class TestVendorPickAndNotInvoice(TransactionCase):
         self.assertEqual(matched, second)
         self.assertEqual(second.product_id, table)
 
-    def test_a_row_taken_by_position_is_not_taken_again_by_label(self):
-        """The first "Item" line was renamed, so it takes its row by
-        position; the second "Item" line must not take that row again."""
+    def test_a_renamed_line_is_left_for_a_person(self):
+        """The first "Item" line was renamed: nothing says which document row
+        it is any more, so it gets no product (no matching by position,
+        review finding). A line that keeps a label naming its row, the coded
+        "[ZZP-200] Item", still gets the table."""
         table = self.env["product.product"].create({"name": "ZZ Pick Table 2"})
         self.env["product.supplierinfo"].create(
             {"partner_id": self.vendor.id, "product_tmpl_id": table.product_tmpl_id.id,
@@ -271,8 +273,13 @@ class TestVendorPickAndNotInvoice(TransactionCase):
         first.name = "Renamed by hand"
         move.partner_id = self.vendor
         move._ai_match_products_from_vendor()
-        self.assertEqual(first.product_id, self.chair)
-        self.assertEqual(second.product_id, table)
+        self.assertFalse(first.product_id)
+        if second.name == "[ZZP-200] Item":
+            self.assertEqual(second.product_id, table)
+            return
+        # A core that labels as printed: "Item" is one line against two rows
+        # with different codes, so the order no longer says which it is.
+        self.assertFalse(second.product_id)
 
     def test_a_deleted_line_does_not_shift_the_others(self):
         """Two "Item" rows (ZZP-100, ZZP-200) and the first bill line was
@@ -298,9 +305,8 @@ class TestVendorPickAndNotInvoice(TransactionCase):
 
     def test_an_edited_line_never_takes_the_row_of_a_line_still_labelled(self):
         """The table line was renamed and moved above the chair line. The
-        chair line still carries its label, so it keeps its row: the renamed
-        line may fall back to its position only among rows nobody claimed by
-        label (review finding), and never gets the chair."""
+        chair line still carries its label, so it keeps its row, and the
+        renamed line never gets the chair (review finding)."""
         table = self.env["product.product"].create({"name": "ZZ Pick Table 5"})
         self.env["product.supplierinfo"].create(
             {"partner_id": self.vendor.id, "product_tmpl_id": table.product_tmpl_id.id,
@@ -316,6 +322,47 @@ class TestVendorPickAndNotInvoice(TransactionCase):
         move._ai_match_products_from_vendor()
         self.assertEqual(chair_line.product_id, self.chair)
         self.assertNotEqual(table_line.product_id, self.chair)
+
+    def test_a_product_printed_on_several_lines_matches_after_one_is_deleted(self):
+        """The same chair on two lines, and one line was deleted. Rows with
+        the same codes give the same product, so the line left gets it
+        whatever was deleted around it."""
+        data = self._extracted(number="ZZP-REPEAT")
+        data["lines"][1]["name"] = data["lines"][0]["name"]
+        data["lines"][1]["product_code"] = data["lines"][0]["product_code"]
+        move = self._import(data).move_id
+        first, second = self._lines(move).sorted(lambda line: (line.sequence, line.id))
+        move.write({"invoice_line_ids": [Command.unlink(first.id)]})
+        move.partner_id = self.vendor
+        matched, without = move._ai_match_products_from_vendor()
+        self.assertEqual(without, 1)
+        self.assertEqual(matched, second)
+        self.assertEqual(second.product_id, self.chair)
+
+    def test_an_added_line_never_takes_the_row_of_a_deleted_one(self):
+        """The table line was deleted and a delivery charge added in its
+        place: the bill has as many lines as the document again, and still
+        the delivery charge is not the table (review finding)."""
+        table = self.env["product.product"].create({"name": "ZZ Pick Table 6"})
+        self.env["product.supplierinfo"].create(
+            {"partner_id": self.vendor.id, "product_tmpl_id": table.product_tmpl_id.id,
+             "product_code": "ZZP-200"}
+        )
+        data = self._extracted(number="ZZP-ADDED")
+        data["lines"][1]["name"] = "Table"
+        data["lines"][1]["product_code"] = "ZZP-200"
+        move = self._import(data).move_id
+        chair_line, table_line = self._lines(move).sorted(lambda line: (line.sequence, line.id))
+        move.write({"invoice_line_ids": [
+            Command.unlink(table_line.id),
+            Command.create({"name": "Delivery charge", "quantity": 1, "price_unit": 10.0,
+                            "sequence": table_line.sequence}),
+        ]})
+        move.partner_id = self.vendor
+        move._ai_match_products_from_vendor()
+        delivery = self._lines(move).filtered(lambda line: line.name == "Delivery charge")
+        self.assertEqual(chair_line.product_id, self.chair)
+        self.assertFalse(delivery.product_id)
 
     def test_a_printed_name_differing_only_in_punctuation_is_learned(self):
         """Core's name match keeps the period, so "ZZ Pick Vendor AB." would

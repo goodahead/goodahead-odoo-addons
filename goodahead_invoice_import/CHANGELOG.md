@@ -19,11 +19,16 @@ that was installed at that version.
   alone on that path, and a forward port to 19.0 would do the same. An AI
   reading with no matching vendor is now left without one whatever it
   printed.
-- **Match products pairs every line that keeps its label first** (review
-  finding). Only then does an edited line fall back to its position, among
-  the document rows no other line claimed. In one pass, an edited line
-  placed above a line that still had its label could take that line's row,
-  and the two swapped products.
+- **Match products no longer pairs a line by its position** (review
+  findings). An equal line count did not prove a line was still its
+  document row: an edited line could take the row of a line that kept its
+  label, and a line added where one was deleted could take the deleted
+  line's product. A line is now paired only by its label; a line whose
+  label was edited, or that was added, is left for a person.
+- **The same product on several lines** is matched whatever was deleted or
+  added: rows that share a label and carry the same codes are
+  interchangeable. Rows that share a label but differ in code still pair
+  only while none of their lines is missing.
 
 ---
 
