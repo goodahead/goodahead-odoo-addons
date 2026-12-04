@@ -334,16 +334,16 @@ class TestTheLegacyCreateIsSuppressed(_SuppressionHarness):
         )
         self.assertEqual(self._partner_count(), before)
 
-    def test_a_document_with_no_tax_id_is_left_entirely_to_core(self):
-        """Without a VAT core would not create anyway, so core runs untouched."""
+    def test_a_document_with_no_tax_id_invents_no_vendor_either(self):
+        """18.0 builds from December 2026 (odoo/odoo 7c463806c4) create from
+        the name alone; older ones need a VAT. Neither creates here."""
         before = self._partner_count()
 
         partner, logs = self._import_partner(vat=None)
 
         self.assertFalse(partner)
         self.assertEqual(self._partner_count(), before)
-        # 18.0 core logs only when it creates a partner.
-        self.assertEqual(logs, [])
+        self.assertIn("No existing vendor matched", " ".join(logs))
 
 
 @skip_unless_profile(PROFILE_SEARCH_PLAN, PROFILE_SEARCH_PLAN_18)
