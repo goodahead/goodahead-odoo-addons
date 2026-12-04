@@ -569,9 +569,7 @@ class GoodaheadInvoiceImport(models.Model):
         The mail that hit the Content-ID defect (18.0.1.17.0) is retried
         this way. Refused again when still nothing is readable."""
         self.ensure_one()
-        attachments = self.env["ir.attachment"].search(
-            [("res_model", "=", self._name), ("res_id", "=", self.id)], order="id"
-        )
+        attachments = self._mail_own_attachments()
         # A refused mail with files keeps them twice: the copies
         # `_mail_refuse` stores and the chatter message's. One document is
         # read once (review finding); two different files stay two, and so
@@ -626,6 +624,24 @@ class GoodaheadInvoiceImport(models.Model):
             "domain": [("id", "in", records.ids)],
             "name": _("Imports from the email"),
         }
+
+    def _mail_own_attachments(self):
+        """The files of the email this record came from (AC-20b): those of
+        its incoming email message, and the copies the intake stored with the
+        record when it was created (`_mail_refuse`), in that same
+        transaction. A file a person added later, in a note or uploaded, is
+        not the email's."""
+        self.ensure_one()
+        on_record = self.env["ir.attachment"].search(
+            [("res_model", "=", self._name), ("res_id", "=", self.id)], order="id"
+        )
+        messages = self.message_ids
+        emailed = messages.filtered(lambda m: m.message_type == "email").attachment_ids
+        posted = messages.attachment_ids
+        stored = (on_record - posted).filtered(
+            lambda a: a.create_date and a.create_date <= self.create_date
+        )
+        return on_record & (emailed | stored)
 
     def action_retry_selected(self):
         """The list's "Retry" action: retry every selected record, or none.
@@ -1753,9 +1769,9 @@ class GoodaheadInvoiceImport(models.Model):
         )
         return self.env["account.move"].browse(earlier.move_id.ids)
 
-    def _import_failed(self, code, message, detail, extra_vals=None):
+    def _import_failed(self, code, message, detail, extra_vals=None, kind="data"):
         """`_fail` the record and say so as an `ImportResult`."""
-        self._fail(code, message, extra_vals=extra_vals)
+        self._fail(code, message, extra_vals=extra_vals, kind=kind)
         Move = self.env["account.move"]
         return ImportResult(
             OUTCOME_FAILED,
@@ -1807,20 +1823,42 @@ class GoodaheadInvoiceImport(models.Model):
         """Another transaction changed a row this import writes (two bills
         of one vendor imported at once). Nothing is wrong with the document:
         the whole run is rolled back, bill included, and run again. In a
-        queue job as a `RetryableJobError`, which counts against the job's
-        retries, so a lasting conflict ends as a failed job instead of a
-        loop of paid readings; elsewhere the error itself, which the server
-        retries for a request."""
-        _logger.info(
-            "Invoice import %s hit a concurrent update; the run is retried: %s",
-            self.id,
-            error,
-        )
-        if self.env.context.get("job_uuid"):
+        queue job with a try left as a `RetryableJobError`, which counts
+        against the job's retries; elsewhere the error itself, which the
+        server retries for a request.
+
+        🔴 ON THE JOB'S LAST TRY IT RETURNS, and the caller records the
+        failure on the import (AC-08c). Raised there, queue_job fails the
+        job and the import keeps showing waiting with no reason. An AI
+        reading's job has ONE try (max_retries 1), so for it the first
+        conflict is the last."""
+        if not self.env.context.get("job_uuid"):
+            raise error
+        if not self._import_job_is_last_try():
+            _logger.info(
+                "Invoice import %s hit a concurrent update; the run is retried: %s",
+                self.id,
+                error,
+            )
             raise RetryableJobError(
                 f"Concurrent update, retried: {error}", seconds=10
             ) from error
-        raise error
+        _logger.warning(
+            "Invoice import %s hit a concurrent update on its job's last try: %s",
+            self.id,
+            error,
+        )
+
+    def _import_job_is_last_try(self):
+        """Whether the running job has no try left after this one. A job
+        that is not stored, or retries without end, has tries left."""
+        uuid = self.env.context.get("job_uuid")
+        job = uuid and self.env["queue.job"].sudo().search([("uuid", "=", uuid)], limit=1)
+        if not job or not job.max_retries:
+            return False
+        # `retry` counts the tries before this one (queue_job increments it
+        # in memory while performing and stores it on a retryable error).
+        return job.retry + 1 >= job.max_retries
 
     def _import_build_bill(self, extracted, xml_bytes, usage=None,
                            model_name=None, meta=None, policy=None,
@@ -1982,6 +2020,16 @@ class GoodaheadInvoiceImport(models.Model):
             )
         except PG_CONCURRENCY_EXCEPTIONS_TO_RETRY as e:
             self._import_retry_concurrent_update(e)
+            return self._import_failed(
+                "import.concurrent_update",
+                _(
+                    "Another import changed the same records at the same time, "
+                    "on every try. Nothing is wrong with the document: retry it."
+                ),
+                f"FAILED: {e}",
+                extra_vals=extraction_vals,
+                kind="interrupted",
+            )
         except Exception as e:
             _logger.exception("Odoo import failed for invoice import %s", self.id)
             return self._import_failed(
@@ -2018,9 +2066,10 @@ class GoodaheadInvoiceImport(models.Model):
                 # rewrites them.
                 self._import_einvoice_references(extracted, move)
                 self._import_keep_stated_row_amounts(extracted, move)
-        except PG_CONCURRENCY_EXCEPTIONS_TO_RETRY as e:
-            self._import_retry_concurrent_update(e)
         except Exception as e:
+            if isinstance(e, PG_CONCURRENCY_EXCEPTIONS_TO_RETRY):
+                # Returns on the job's last try only: the failure below.
+                self._import_retry_concurrent_update(e)
             _logger.exception(
                 "Post-import processing failed for import %s (move %s already "
                 "created)",
