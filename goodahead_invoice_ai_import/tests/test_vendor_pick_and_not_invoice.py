@@ -296,6 +296,27 @@ class TestVendorPickAndNotInvoice(TransactionCase):
         self.assertEqual(matched, second)
         self.assertEqual(second.product_id, table)
 
+    def test_an_edited_line_never_takes_the_row_of_a_line_still_labelled(self):
+        """The table line was renamed and moved above the chair line. The
+        chair line still carries its label, so it keeps its row: the renamed
+        line may fall back to its position only among rows nobody claimed by
+        label (review finding), and never gets the chair."""
+        table = self.env["product.product"].create({"name": "ZZ Pick Table 5"})
+        self.env["product.supplierinfo"].create(
+            {"partner_id": self.vendor.id, "product_tmpl_id": table.product_tmpl_id.id,
+             "product_code": "ZZP-200"}
+        )
+        data = self._extracted(number="ZZP-EDITED")
+        data["lines"][1]["name"] = "Table"
+        data["lines"][1]["product_code"] = "ZZP-200"
+        move = self._import(data).move_id
+        chair_line, table_line = self._lines(move).sorted(lambda line: (line.sequence, line.id))
+        table_line.write({"name": "Office table", "sequence": chair_line.sequence - 1})
+        move.partner_id = self.vendor
+        move._ai_match_products_from_vendor()
+        self.assertEqual(chair_line.product_id, self.chair)
+        self.assertNotEqual(table_line.product_id, self.chair)
+
     def test_a_printed_name_differing_only_in_punctuation_is_learned(self):
         """Core's name match keeps the period, so "ZZ Pick Vendor AB." would
         miss the vendor next time unless it is remembered."""

@@ -2401,19 +2401,31 @@ class AccountMove(models.Model):
         lines_per_label = {}
         for label in labels:
             lines_per_label[label] = lines_per_label.get(label, 0) + 1
+        # 🔴 TWO PASSES (review finding): every line that finds its row by
+        # label is paired first, and only then does an edited line fall back
+        # to its position, among the rows nobody claimed by label. In one pass
+        # an edited first line took the row of a later line that still carried
+        # its label, and the two lines swapped products.
         row_by_line = {}
         used = set()
         for position, line in enumerate(product_lines):
             label = labels[position]
             same_label = codes_by_label.get(label, [])
             if len(same_label) > 1 and lines_per_label[label] != len(same_label):
-                same_label = []
+                continue
             row = next((r for r in same_label if id(r) not in used), None)
-            if row is None and by_position and id(rows[position]) not in used:
-                row = rows[position]
-            if row is not None:
-                used.add(id(row))
-                row_by_line[line.id] = row
+            if row is None:
+                continue
+            used.add(id(row))
+            row_by_line[line.id] = row
+        for position, line in enumerate(product_lines):
+            if not by_position or line.id in row_by_line:
+                continue
+            row = rows[position]
+            if id(row) in used:
+                continue
+            used.add(id(row))
+            row_by_line[line.id] = row
 
         Product = self.env["product.product"].with_company(self.company_id)
         vendor = self.partner_id.commercial_partner_id

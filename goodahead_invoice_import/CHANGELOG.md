@@ -8,6 +8,25 @@ that was installed at that version.
 
 ---
 
+19.0.1.18.0 — no invented vendor without a VAT; Match products pairs labels first.
+
+### Fixed
+
+- **A document without a VAT number no longer lets core create a vendor.**
+  The guard against invented vendors let core run untouched when the
+  document printed no VAT, because core then never created one. Odoo 18.0
+  (odoo/odoo 7c463806c4, December 2026) now creates a vendor from the name
+  alone on that path, and a forward port to 19.0 would do the same. An AI
+  reading with no matching vendor is now left without one whatever it
+  printed.
+- **Match products pairs every line that keeps its label first** (review
+  finding). Only then does an edited line fall back to its position, among
+  the document rows no other line claimed. In one pass, an edited line
+  placed above a line that still had its label could take that line's row,
+  and the two swapped products.
+
+---
+
 19.0.1.17.0 — Retry of a refused email that was already retried.
 
 ### Fixed
