@@ -8,6 +8,46 @@ that was installed at that version.
 
 ---
 
+18.0.1.17.0 — mail from Apple Mail and Outlook; Retry of a refused email;
+concurrent imports. (Numbered with the 19.0 line, which shipped these fixes
+as 19.0.1.15.0 to 19.0.1.17.0.)
+
+### Fixed
+
+- **Email whose attachments carry a Content-ID.** Apple Mail, iOS Mail and
+  Outlook give every attachment one, and the intake took each such part for
+  an inline picture: the mail failed with "the email has no attachment to
+  import" although its PDFs were there. Only a part the body shows (`cid:`)
+  is left out now.
+- **Retry on an email that was refused** ("the email has no attachment to
+  import", "Format not supported") reads the files kept with the email's
+  chatter message again through the mail intake, as if the mail had just
+  arrived. The new imports open, and the refused record is closed with a
+  reason naming them. When still nothing is readable, Retry says so and
+  changes nothing. A refused email is recognised by the files it holds (no
+  PDF, no XML), so one already retried the old way is read again too. The
+  journal and move type the alias set go on to the new imports, and a file
+  the email kept twice is read once.
+- **Two imports at once.** When two bills of the same vendor are imported at
+  the same moment, one of them can hit "could not serialize access due to
+  concurrent update". It used to fail with a half-processed bill; now the
+  run is rolled back and retried (a queue job within its retries).
+- **"Create bill anyway", then Retry.** A retry that reads the document again
+  now builds the bill instead of failing on the missing document.
+- **Match products** no longer pairs lines that share a label in order once
+  a line was deleted or added: such a line falls back to its position, and
+  only while the bill has as many lines as the document. A bill line is
+  paired by the label its core wrote: newer 18.0 builds prefix the article
+  code ("[ART-1] Chair"), which tells rows printing the same name apart;
+  older builds label a line as printed, so after a deletion such rows cannot
+  be told apart and are left without a product rather than given a
+  neighbour's. The chatter no longer
+  blames the price list when a line could not be paired.
+- **Printed name** differing only in punctuation ("Northwind Furniture AB.")
+  is now remembered too: the exact-name match would still miss it.
+
+---
+
 18.0.1.14.0 — products after a vendor is picked; documents that are not bills.
 
 ### Added

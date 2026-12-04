@@ -2,8 +2,10 @@
 # License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl).
 
 import dataclasses
+import hashlib
 import json
 import logging
+import re
 
 from datetime import timedelta
 
@@ -12,9 +14,11 @@ from markupsafe import Markup
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
 from odoo.osv import expression
+from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 from odoo.tools import SQL
 from odoo.tools.mimetypes import guess_mimetype
 
+from odoo.addons.queue_job.exception import RetryableJobError
 from odoo.addons.goodahead_einvoice_base.lib.finvoice import rows as finvoice_rows
 from odoo.addons.goodahead_einvoice_base.models.account_move import BUYER_REFERENCE_MAX
 
@@ -529,6 +533,8 @@ class GoodaheadInvoiceImport(models.Model):
                 _("Only failed or waiting imports can be retried (this one is '%s').")
                 % self.state
             )
+        if self._mail_was_refused():
+            return self._mail_retry_refused()
         self.write(
             {
                 "state": lifecycle.STATE_WAITING,
@@ -537,6 +543,89 @@ class GoodaheadInvoiceImport(models.Model):
             }
         )
         self._enqueue_import(f"AI Invoice Import (retry): {self.name}")
+
+    def _mail_was_refused(self):
+        """A mail the intake refused (`_mail_refuse`): no reader took any of
+        its files, so the record holds none and a plain retry has nothing to
+        read. Its files are still on the record, kept by the mail gateway
+        with the chatter message.
+
+        Told by the files the record holds, not by its `reader`: a plain
+        retry of a refused mail (before 18.0.1.17.0) stamped the first reader
+        that claimed it, and that record still holds nothing to read."""
+        self.ensure_one()
+        return (
+            self.source == "email"
+            and self.state == lifecycle.STATE_FAILED
+            and not self.pdf_attachment_id
+            and not self.xml_attachment_id
+            and not self.move_id
+        )
+
+    def _mail_retry_refused(self):
+        """Retry of a refused mail: route the files the mail gateway kept on
+        the record through the mail intake again, as if the mail had just
+        arrived, and close this record in favour of the imports it gave.
+        The mail that hit the Content-ID defect (18.0.1.17.0) is retried
+        this way. Refused again when still nothing is readable."""
+        self.ensure_one()
+        attachments = self.env["ir.attachment"].search(
+            [("res_model", "=", self._name), ("res_id", "=", self.id)], order="id"
+        )
+        # A refused mail with files keeps them twice: the copies
+        # `_mail_refuse` stores and the chatter message's. One document is
+        # read once (review finding); two different files stay two, and so
+        # do the same bytes under two names (a Finvoice pairs its image by
+        # the file name).
+        files = []
+        seen = set()
+        for attachment in attachments:
+            content = attachment.raw or b""
+            key = (attachment.name, hashlib.sha1(content).hexdigest())
+            if key in seen:
+                continue
+            seen.add(key)
+            files.append((attachment.name, content, attachment.mimetype))
+        routes, _unaccepted = self._mail_route_files(files)
+        if not routes:
+            raise UserError(
+                _(
+                    "None of the files of this email can be imported (%(files)s).",
+                    files=", ".join(name for name, _c, _m in files) or _("no files"),
+                )
+            )
+        # What the alias preset on the refused record goes on (review finding):
+        # a bill must not fall back to the company's first purchase journal.
+        values = {"source_email": self.source_email or ""}
+        if self.journal_id:
+            values["journal_id"] = self.journal_id.id
+        if self.upload_move_type:
+            values["upload_move_type"] = self.upload_move_type
+        msg_dict = {"subject": self.name, "email_from": self.source_email or ""}
+        records = self.browse()
+        for source_key, route in routes.items():
+            records |= self._source_receive_mail(
+                source_key,
+                route["files"],
+                route["companions"],
+                self.company_id,
+                dict(values),
+                msg_dict,
+            )
+        self.action_close_without_bill(
+            _("Read again from its email: %s", ", ".join(records.mapped("display_name")))
+        )
+        for record in records:
+            record.message_post(
+                body=_("Read again from the email of import %s.", self.display_name)
+            )
+        return {
+            "type": "ir.actions.act_window",
+            "res_model": self._name,
+            "view_mode": "list,form",
+            "domain": [("id", "in", records.ids)],
+            "name": _("Imports from the email"),
+        }
 
     def action_retry_selected(self):
         """The list's "Retry" action: retry every selected record, or none.
@@ -1146,7 +1235,15 @@ class GoodaheadInvoiceImport(models.Model):
     @api.model
     def _mail_intake_files(self, msg_dict):
         """The mail's attachments as ``(filename, bytes, mimetype)``, inline
-        parts left out."""
+        parts left out.
+
+        🔴 INLINE MEANS THE BODY SHOWS IT, not that the part has a Content-ID.
+        Core gives every named part with that header a ``cid``, and Apple
+        Mail, iOS Mail and Outlook put one on each attachment, PDFs included:
+        a filter on ``cid`` alone dropped every file of such a mail and
+        refused it as having none. A part is left out only when the body
+        refers to it as ``cid:…`` (core's own rule for inline pictures)."""
+        body_cids = set(re.findall(r"cid:([^\"'\s>)]+)", msg_dict.get("body") or ""))
         files = []
         for attachment in msg_dict.get("attachments") or []:
             name = attachment[0] if len(attachment) > 0 else ""
@@ -1156,7 +1253,7 @@ class GoodaheadInvoiceImport(models.Model):
                 if len(attachment) > 2 and isinstance(attachment[2], dict)
                 else {}
             )
-            if info.get("cid"):
+            if info.get("cid") and info["cid"] in body_cids:
                 continue
             if isinstance(content, str):
                 # The mail parser hands text parts (text/xml) over decoded;
@@ -1706,6 +1803,25 @@ class GoodaheadInvoiceImport(models.Model):
         )
         return result.detail
 
+    def _import_retry_concurrent_update(self, error):
+        """Another transaction changed a row this import writes (two bills
+        of one vendor imported at once). Nothing is wrong with the document:
+        the whole run is rolled back, bill included, and run again. In a
+        queue job as a `RetryableJobError`, which counts against the job's
+        retries, so a lasting conflict ends as a failed job instead of a
+        loop of paid readings; elsewhere the error itself, which the server
+        retries for a request."""
+        _logger.info(
+            "Invoice import %s hit a concurrent update; the run is retried: %s",
+            self.id,
+            error,
+        )
+        if self.env.context.get("job_uuid"):
+            raise RetryableJobError(
+                f"Concurrent update, retried: {error}", seconds=10
+            ) from error
+        raise error
+
     def _import_build_bill(self, extracted, xml_bytes, usage=None,
                            model_name=None, meta=None, policy=None,
                            source_label=None, check_duplicate=True,
@@ -1797,6 +1913,20 @@ class GoodaheadInvoiceImport(models.Model):
         stop = self._import_not_invoice_stop(extracted)
         if stop:
             return stop
+        # Billed anyway (`action_import_not_invoice`) and read again by a
+        # retry: the reader generates no document for a non-bill, so it is
+        # generated here from the reading, as the override's first run does.
+        if not xml_bytes and lifecycle.not_a_bill_kind(extracted):
+            try:
+                xml_bytes = AccountMove._ai_generate_ubl_from_extracted(extracted, company)
+            except Exception as e:
+                _logger.exception("UBL generation failed for import %s", self.id)
+                return self._import_failed(
+                    "import.invalid_data",
+                    f"UBL generation failed: {e}",
+                    f"FAILED: {e}",
+                    extra_vals=extraction_vals,
+                )
         if check_duplicate:
             stop = self._import_duplicate_stop(extracted, policy)
             if stop:
@@ -1850,6 +1980,8 @@ class GoodaheadInvoiceImport(models.Model):
                 f"FAILED: {e}",
                 extra_vals=extraction_vals,
             )
+        except PG_CONCURRENCY_EXCEPTIONS_TO_RETRY as e:
+            self._import_retry_concurrent_update(e)
         except Exception as e:
             _logger.exception("Odoo import failed for invoice import %s", self.id)
             return self._import_failed(
@@ -1886,6 +2018,8 @@ class GoodaheadInvoiceImport(models.Model):
                 # rewrites them.
                 self._import_einvoice_references(extracted, move)
                 self._import_keep_stated_row_amounts(extracted, move)
+        except PG_CONCURRENCY_EXCEPTIONS_TO_RETRY as e:
+            self._import_retry_concurrent_update(e)
         except Exception as e:
             _logger.exception(
                 "Post-import processing failed for import %s (move %s already "

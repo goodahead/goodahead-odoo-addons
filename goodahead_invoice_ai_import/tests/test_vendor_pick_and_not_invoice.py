@@ -18,8 +18,13 @@ Invented data throughout.
 import json
 from unittest.mock import patch
 
+import psycopg2
+
+from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
+
+from odoo.addons.queue_job.exception import RetryableJobError
 
 from odoo.addons.goodahead_invoice_import.adapters.ubl_generator import (
     generate_peppol_invoice_xml,
@@ -120,14 +125,22 @@ class TestVendorPickAndNotInvoice(TransactionCase):
             data["document_kind"] = kind
         return data
 
-    def _import(self, extracted):
+    def _new_record(self):
         attachment = self.env["ir.attachment"].create(
             {"name": "zz.pdf", "raw": b"%PDF-1.4 fake", "mimetype": "application/pdf"}
         )
-        record = self.Import.create(
+        return self.Import.create(
             {"name": "zz.pdf", "company_id": self.company.id,
              "pdf_attachment_id": attachment.id}
         )
+
+    def _import(self, extracted):
+        record = self._new_record()
+        self._run(record, extracted)
+        return record
+
+    def _run(self, record, extracted):
+        """One run of the import job, the paid reading mocked."""
         xml = None if lifecycle.not_a_bill_kind(extracted) else generate_peppol_invoice_xml(extracted)
         result = {
             "extracted": extracted,
@@ -139,7 +152,6 @@ class TestVendorPickAndNotInvoice(TransactionCase):
             type(self.env["account.move"]), "_ai_extract_and_generate_ubl", return_value=result
         ):
             record._process_import()
-        return record
 
     def _lines(self, move):
         return move.invoice_line_ids.filtered(lambda line: line.display_type == "product")
@@ -262,6 +274,65 @@ class TestVendorPickAndNotInvoice(TransactionCase):
         self.assertEqual(first.product_id, self.chair)
         self.assertEqual(second.product_id, table)
 
+    def test_a_deleted_line_does_not_shift_the_others(self):
+        """Two "Item" rows (ZZP-100, ZZP-200) and the first bill line was
+        deleted. The line is never given the chair of the deleted line.
+
+        18.0 builds differ. Newer ones label the line "[ZZP-200] Item", which
+        names its row: it gets the table. Older ones label both lines "Item",
+        so neither the label nor the position says which row the line is: it
+        is left without a product."""
+        table = self.env["product.product"].create({"name": "ZZ Pick Table 3"})
+        self.env["product.supplierinfo"].create(
+            {"partner_id": self.vendor.id, "product_tmpl_id": table.product_tmpl_id.id,
+             "product_code": "ZZP-200"}
+        )
+        data = self._extracted(number="ZZP-DELETED")
+        data["lines"][0]["name"] = data["lines"][1]["name"] = "Item"
+        data["lines"][1]["product_code"] = "ZZP-200"
+        move = self._import(data).move_id
+        first, second = self._lines(move).sorted(lambda line: (line.sequence, line.id))
+        self.assertIn(second.name, ("Item", "[ZZP-200] Item"))
+        coded = second.name == "[ZZP-200] Item"
+        move.write({"invoice_line_ids": [Command.unlink(first.id)]})
+        move.partner_id = self.vendor
+        matched, without = move._ai_match_products_from_vendor()
+        self.assertEqual(without, 1)
+        if coded:
+            self.assertEqual(matched, second)
+            self.assertEqual(second.product_id, table)
+            return
+        self.assertFalse(matched)
+        self.assertFalse(second.product_id)
+
+    def test_shared_labels_pair_in_order_while_no_line_is_missing(self):
+        """Two "Item" rows (ZZP-100, ZZP-200) and both bill lines still
+        there: they pair in order, so the second line gets its own row's
+        product, the table."""
+        table = self.env["product.product"].create({"name": "ZZ Pick Table 4"})
+        self.env["product.supplierinfo"].create(
+            {"partner_id": self.vendor.id, "product_tmpl_id": table.product_tmpl_id.id,
+             "product_code": "ZZP-200"}
+        )
+        data = self._extracted(number="ZZP-SHARED")
+        data["lines"][0]["name"] = data["lines"][1]["name"] = "Item"
+        data["lines"][1]["product_code"] = "ZZP-200"
+        move = self._import(data).move_id
+        second = self._lines(move).sorted(lambda line: (line.sequence, line.id))[1]
+        self.assertFalse(second.product_id)
+        move.partner_id = self.vendor
+        move._ai_match_products_from_vendor()
+        self.assertEqual(second.product_id, table)
+
+    def test_a_printed_name_differing_only_in_punctuation_is_learned(self):
+        """Core's name match keeps the period, so "ZZ Pick Vendor AB." would
+        miss the vendor next time unless it is remembered."""
+        move = self._import(self._extracted(seller_name="Nobody Known Oy")).move_id
+        self.assertTrue(move._ai_learn_printed_name(self.vendor, {"seller": {"name": "ZZ Pick Vendor AB."}}))
+        self.assertEqual(
+            self.env["res.partner"]._ai_vendor_by_name_alias("ZZ Pick Vendor AB."), self.vendor
+        )
+
     def test_a_code_two_products_carry_matches_neither(self):
         twin = self.env["product.product"].create({"name": "ZZ Pick Chair twin"})
         self.env["product.supplierinfo"].create(
@@ -338,6 +409,34 @@ class TestVendorPickAndNotInvoice(TransactionCase):
         self.assertTrue(record.move_id)
         with self.assertRaises(UserError):
             record.action_import_not_invoice()
+
+    def test_a_retried_bill_anyway_is_billed_from_a_new_reading(self):
+        """Billed anyway, the bill failed, and Retry reads the PDF again: the
+        reading still says pro forma and brings no document, which the import
+        then generates instead of failing again."""
+        record = self._import(self._extracted(number="PF-2", kind="proforma_invoice"))
+        record.write({"not_invoice_override": True, "state": "failed"})
+        self._run(record, self._extracted(number="PF-2", kind="proforma_invoice"))
+        self.assertEqual(record.state, "imported", record.error_message)
+        self.assertTrue(record.move_id)
+
+    # -- 3. two imports writing the same row at once ----------------------------------
+
+    def _serialization_failure(self, *args, **kwargs):
+        raise psycopg2.errors.SerializationFailure("could not serialize access due to concurrent update")
+
+    def test_a_concurrent_update_retries_the_job_instead_of_failing(self):
+        Model = type(self.Import)
+        in_job, in_request = self._new_record(), self._new_record()
+        with patch.object(Model, "_import_einvoice_references", self._serialization_failure):
+            # A queue job: retried by queue_job, within the job's retries.
+            with self.assertRaises(RetryableJobError):
+                self._run(in_job.with_context(job_uuid="zz-job"), self._extracted(number="CC-1"))
+            # A request (re-import button): the server retries the request.
+            with self.assertRaises(psycopg2.errors.SerializationFailure):
+                self._run(in_request, self._extracted(number="CC-2"))
+        for record in in_job | in_request:
+            self.assertNotEqual(record.state, "failed", "nothing is wrong with the document")
 
     def test_the_prompt_asks_what_the_document_is(self):
         prompt = build_system_prompt(LOCALE_US)

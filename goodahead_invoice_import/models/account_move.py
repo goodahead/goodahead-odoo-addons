@@ -2383,12 +2383,29 @@ class AccountMove(models.Model):
     def _ai_document_line_label(row):
         """A document line's label as the generated document names it, which
         is the bill line's label (see `ubl_generator`: name, then " - " and the
-        description when it adds anything)."""
+        description when it adds anything).
+
+        ⚠️ 18.0 builds differ: older ones take the line's label as it stands
+        (`Description`, else `Name`); newer ones, like 19.0, prefix the
+        vendor's article code, "[ART-1] Chair". See `_ai_document_line_labels`."""
         name = row.get("name") or ""
         description = row.get("description")
         if description and description != name:
             name = f"{name} - {description}" if name else description
         return " ".join(str(name).split())
+
+    @classmethod
+    def _ai_document_line_labels(cls, row):
+        """Every label a bill line made from this document line can carry:
+        the printed one, and the one prefixed with the article code that
+        newer 18.0 builds write ("[ART-1] Chair"). A bill line is paired by
+        whichever its core wrote; with the code, two rows printing the same
+        name stay apart."""
+        name = cls._ai_document_line_label(row)
+        code = " ".join(str(row.get("product_code") or "").split())
+        if not code or not name or f"[{code}]" in name:
+            return [name]
+        return [name, f"[{code}] {name}"]
 
     def _ai_match_products_from_vendor(self):
         """Give each bill line that has no product the vendor's product, found
@@ -2428,19 +2445,30 @@ class AccountMove(models.Model):
         by_position = len(product_lines) == len(rows)
         codes_by_label = {}
         for row in rows:
-            codes_by_label.setdefault(self._ai_document_line_label(row), []).append(row)
+            for label in self._ai_document_line_labels(row):
+                codes_by_label.setdefault(label, []).append(row)
         # 🔴 EVERY bill line is paired with its document row first, the lines
         # that have a product included: two "Item" rows (ART-A, ART-B) whose
         # first line already carries product A must leave ART-B, not ART-A,
         # for the second line. A document row goes to ONE bill line at most,
         # whether it was taken by label or by position.
+        # 🔴 A LABEL SEVERAL ROWS SHARE (same name) pairs in order only while
+        # the bill has exactly as many lines with it: once one was deleted or
+        # added, the order no longer says which row a line is. Such a line
+        # falls back to its position, which holds only while the bill has as
+        # many lines as the document (review findings).
+        labels = [" ".join((line.name or "").split()) for line in product_lines]
+        lines_per_label = {}
+        for label in labels:
+            lines_per_label[label] = lines_per_label.get(label, 0) + 1
         row_by_line = {}
         used = set()
         for position, line in enumerate(product_lines):
-            label = " ".join((line.name or "").split())
-            row = next(
-                (r for r in codes_by_label.get(label, []) if id(r) not in used), None
-            )
+            label = labels[position]
+            same_label = codes_by_label.get(label, [])
+            if len(same_label) > 1 and lines_per_label[label] != len(same_label):
+                same_label = []
+            row = next((r for r in same_label if id(r) not in used), None)
             if row is None and by_position and id(rows[position]) not in used:
                 row = rows[position]
             if row is not None:
@@ -2502,9 +2530,10 @@ class AccountMove(models.Model):
         else:
             body = _(
                 "No line without a product could be matched from %(vendor)s's "
-                "price list: no product carries the line's article code for this "
-                "vendor (Purchase tab of the product, vendor and vendor product "
-                "code).",
+                "price list. A line is matched when it can be paired with its "
+                "row on the document and that row's article code belongs to "
+                "exactly one product of this vendor (Purchase tab of the "
+                "product, vendor and vendor product code).",
                 vendor=self.partner_id.commercial_partner_id.display_name,
             )
         self.message_post(body=body)
@@ -2516,9 +2545,13 @@ class AccountMove(models.Model):
         self.ensure_one()
         Identifier = self.env["goodahead.partner.identifier"]
         seller = (extracted or {}).get("seller") or {}
-        value = Identifier._normalise_name(seller.get("name") if isinstance(seller, dict) else None)
+        printed = seller.get("name") if isinstance(seller, dict) else None
+        value = Identifier._normalise_name(printed)
         commercial = partner.commercial_partner_id
-        if not value or Identifier._normalise_name(commercial.name) == value:
+        # Skipped only when the exact-name match (case aside, as core's
+        # `=ilike`) already finds the vendor: "Acme Ltd." normalises like
+        # "Acme Ltd" but core's name match would still miss it.
+        if not value or (printed or "").strip().casefold() == (commercial.name or "").strip().casefold():
             return []
         return Identifier._add_pairs(
             {commercial.id: [("name", value)]},
