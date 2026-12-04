@@ -2413,7 +2413,7 @@ class AccountMove(models.Model):
         (`_ai_vendor_supplierinfo_domain`) uses them: two rows with the same
         codes give the same product. Not normalised (review finding): "AB  12"
         and "AB 12" can be two products."""
-        return tuple(row.get(key) or "" for key in ("product_code", "barcode"))
+        return tuple(str(row.get(key) or "") for key in ("product_code", "barcode"))
 
     def _ai_match_products_from_vendor(self):
         """Give each bill line that has no product the vendor's product, found
