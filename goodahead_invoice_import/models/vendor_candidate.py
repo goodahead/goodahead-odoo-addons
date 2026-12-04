@@ -99,6 +99,11 @@ class GoodaheadVendorCandidate(models.Model):
         move._ai_apply_vendor_data(
             self.partner_id, extracted, origin=origin
         )
+        # The printed name is remembered for this vendor, so its next bill is
+        # recognised at import; the lines get the products the import could
+        # not look up without a vendor.
+        move._ai_learn_printed_name(self.partner_id, extracted)
+        move._ai_post_product_match(*move._ai_match_products_from_vendor())
         move.ai_vendor_candidate_ids.unlink()
         return True
 

@@ -20,7 +20,7 @@ from odoo.addons.goodahead_invoice_import.lib import import_record as lifecycle
 
 from .common import ensure_purchase_journal
 
-STORED = ["waiting", "imported", "duplicate", "failed", "possibly_lost", "closed"]
+STORED = ["waiting", "imported", "duplicate", "failed", "possibly_lost", "closed", "not_invoice"]
 
 
 @tagged("post_install", "-at_install")
@@ -338,6 +338,97 @@ class TestImportLifecycle(TransactionCase):
         with self.assertRaises(UserError):
             blank.action_confirm()
         self.assertEqual(record.state, "failed")
+
+    # -- mass actions (the list's Actions menu) ---------------------------------
+
+    def _run_mass(self, xmlid, records, user=None):
+        action = self.env.ref(f"goodahead_invoice_import.{xmlid}")
+        if user:
+            action = action.with_user(user)
+        return action.with_context(
+            active_model=self.Import._name, active_ids=records.ids, active_id=records[:1].id
+        ).run()
+
+    def test_mass_actions_are_on_the_list_for_billing_users(self):
+        group = self.env.ref("account.group_account_invoice")
+        for xmlid in ("action_server_import_close", "action_server_import_retry",
+                      "action_server_import_reopen"):
+            with self.subTest(xmlid=xmlid):
+                action = self.env.ref(f"goodahead_invoice_import.{xmlid}")
+                self.assertEqual(action.binding_model_id.model, self.Import._name)
+                self.assertEqual(action.binding_view_types, "list")
+                self.assertEqual(action.groups_id, group)
+        bound = self.env["ir.actions.actions"].with_user(self.billing_user)._get_bindings(
+            self.Import._name
+        )
+        names = [a["name"] for a in bound.get("action", [])]
+        for name in ("Close without bill", "Retry", "Reopen"):
+            self.assertIn(name, names)
+        # "Create bill anyway" books bills: one at a time, from the form only.
+        self.assertNotIn("Create bill anyway", names)
+
+    def test_mass_close(self):
+        records = self._new(state="duplicate") | self._new(state="failed") | self._new(state="waiting")
+        action = self._run_mass("action_server_import_close", records, self.billing_user)
+        self.assertEqual(action["res_model"], "goodahead.invoice.import.close")
+        dialog = (
+            self.env["goodahead.invoice.import.close"]
+            .with_user(self.billing_user)
+            .with_context(**action["context"])
+            .create({"reason": "booked before the switch"})
+        )
+        self.assertEqual(dialog.import_ids, records)
+        self.assertEqual(dialog.import_count, 3)
+        dialog.action_confirm()
+        self.assertEqual(set(records.mapped("state")), {"closed"})
+        self.assertEqual(set(records.mapped("close_reason")), {"booked before the switch"})
+        self.assertEqual(records.mapped("closed_by_id"), self.billing_user)
+
+    def test_mass_close_changes_nothing_when_one_is_settled(self):
+        open_ = self._new(state="duplicate")
+        imported = self._new(state="imported")
+        with self.assertRaises(UserError):
+            (open_ | imported).action_close_without_bill("booked before the switch")
+        self.assertEqual(open_.state, "duplicate")
+
+    def test_mass_retry(self):
+        records = self._new(state="failed") | self._new(state="waiting")
+        self._run_mass("action_server_import_retry", records, self.billing_user)
+        for record in records:
+            self.assertTrue(record.queue_job_id)
+            self.assertEqual(record.display_state, "processing")
+
+    def test_mass_retry_changes_nothing_when_one_cannot_be_retried(self):
+        for state in ("imported", "duplicate", "possibly_lost"):
+            with self.subTest(state=state):
+                failed = self._new(state="failed", error_message="totals")
+                other = self._new(state=state)
+                with patch.object(type(self.Import), "with_delay") as delay, self.assertRaises(UserError):
+                    (failed | other).action_retry_selected()
+                delay.assert_not_called()
+                self.assertEqual(failed.state, "failed")
+                self.assertFalse(failed.queue_job_id)
+        busy = self._new(state="failed")
+        self._link(busy, self._job("started"))
+        with self.assertRaises(UserError):
+            (self._new(state="failed") | busy).action_retry_selected()
+
+    def test_mass_reopen(self):
+        records = self._new(state="failed") | self._new(state="duplicate")
+        records.action_close_without_bill("closed by mistake")
+        self._run_mass("action_server_import_reopen", records, self.billing_user)
+        self.assertEqual(set(records.mapped("state")), {"waiting"})
+        self.assertFalse(records.mapped("queue_job_id"))
+
+    def test_long_name_lists_are_cut_short(self):
+        records = self.Import.browse()
+        for index in range(12):
+            records |= self._new(name=f"invented-{index:02d}.pdf")
+        text = records._names_for_message()
+        self.assertIn("invented-09.pdf", text)
+        self.assertNotIn("invented-10.pdf", text)
+        self.assertIn("2 more", text)
+        self.assertEqual(records[:2]._names_for_message(), "invented-00.pdf, invented-01.pdf")
 
     # -- structured sources need no PDF ---------------------------------------
 

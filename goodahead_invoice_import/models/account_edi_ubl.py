@@ -173,10 +173,18 @@ class AccountEdiUbl(models.AbstractModel):
         # change that adds another exact-match step above `name` keeps these
         # below it instead of silently floating to the wrong place.
         name_step = ResPartner._import_retrieve_customer_from_name
+        # A printed name a person taught the import: the weakest key, so it
+        # comes AFTER core's own name step. Bound to the BILL's company: a
+        # re-import runs in the request's company, and which partners can
+        # never be the vendor (so whether the name is unique) depends on it.
+        invoice = collected_values.get("invoice")
+        if invoice and invoice.company_id:
+            ResPartner = ResPartner.with_company(invoice.company_id)
+        alias_step = ResPartner._import_retrieve_customer_from_ai_name_alias
         plan = list(plan)
         for index, entry in enumerate(plan):
             if getattr(entry, "__name__", None) == name_step.__name__:
-                return plan[:index] + steps + plan[index:]
+                return plan[:index] + steps + plan[index:index + 1] + [alias_step] + plan[index + 1:]
 
         # No name step (a core we have not seen): appending is the conservative
         # placement — they can only run when everything else has already failed.
@@ -185,7 +193,7 @@ class AccountEdiUbl(models.AbstractModel):
             "appending the business-id, phone and domain fallbacks at the end "
             "instead."
         )
-        return plan + steps
+        return plan + steps + [alias_step]
 
     def _import_ubl_create_missing_customer(self, collected_values):
         """Never create a vendor, or write a VAT onto one, in our own decodes.

@@ -380,6 +380,10 @@ class ResPartner(models.Model):
             )
             if match:
                 return match
+            # 7. A printed name a person taught the import, the weakest key.
+            match = self._ai_vendor_by_name_alias(name, company=company)
+            if match:
+                return match
         return Partner.browse()
 
     # ------------------------------------------------------------------
@@ -444,6 +448,10 @@ class ResPartner(models.Model):
             domain = self._ai_seller_name_domain(seller)
             if domain:
                 found = Partner._ai_vendor_search(domain, company=company, limit=None)
+            if not found:
+                # A printed name a person taught the import, only when no
+                # vendor carries the name itself.
+                found = self._ai_vendor_by_name_alias(seller.get("name"), company=company)
         vendors = found.commercial_partner_id.filtered("active")
         return self._ai_drop_impossible_vendors(vendors, company=company)
 
@@ -579,7 +587,25 @@ class ResPartner(models.Model):
                 if partner and partner.filtered_domain(extra_domain or []):
                     return partner
             if name:
-                return self._ai_retrieve_partner_with_exact_name(name, extra_domain)
+                found = self._ai_retrieve_partner_with_exact_name(name, extra_domain)
+                if found:
+                    return found
+                # 🔴 The caller runs this twice (this company's partners, then
+                # shared ones), so a learned name may only answer when the
+                # exact name finds nobody in EITHER pass: an alias on one of
+                # this company's vendors must not beat a shared vendor that
+                # carries the name itself.
+                company = self.env.company
+                exact_anywhere = self._ai_retrieve_partner_with_exact_name(
+                    name,
+                    ["|", ("company_id", "=", False), ("company_id", "=", company.id)],
+                )
+                if exact_anywhere:
+                    return found
+                alias = self._ai_vendor_by_name_alias(name, company=company)
+                if alias and alias.filtered_domain(extra_domain or []):
+                    return alias
+                return found
         return super()._retrieve_partner_with_name(name, extra_domain)
 
     @api.model
@@ -627,6 +653,38 @@ class ResPartner(models.Model):
         return Identifier._commercial_partner_for(
             "phone", Identifier._normalise_phone(raw_phone)
         )
+
+    @api.model
+    def _ai_vendor_by_name_alias(self, raw_name, company=None):
+        """The ONE vendor a printed name was LEARNED for, or empty.
+
+        A "name" identifier row is written when a person picks the vendor of
+        a bill whose printed name matched nobody (the bill says "Venture
+        Design", the ledger "Northwind Furniture AB"). It is the WEAKEST step: it
+        runs only after the exact name found nothing, and a name learned for
+        two vendors matches neither (`_commercial_partner_for`).
+
+        Resolved IN ``company`` (the bill's): which partners can never be a
+        vendor depends on the company, so the uniqueness has to be decided
+        there, not in whatever company the user happens to have selected."""
+        Identifier = self.env["goodahead.partner.identifier"]
+        if company:
+            Identifier = Identifier.with_company(company)
+        partner = Identifier._commercial_partner_for(
+            "name", Identifier._normalise_name(raw_name)
+        )
+        return self._ai_drop_impossible_vendors(partner, company=company)
+
+    @api.model
+    def _import_retrieve_customer_from_ai_name_alias(self, customer_values):
+        """Search-plan step, after core's name step: a printed name a person
+        taught the import (`_ai_vendor_by_name_alias`)."""
+        partner = self._ai_vendor_by_name_alias(
+            customer_values.get("name"), company=self.env.company
+        )
+        if not partner:
+            return None
+        return {"criteria": [{"domain": [("id", "=", partner.id)]}]}
 
     @api.model
     def _ai_vendor_by_domains(self, raw_values):

@@ -409,6 +409,20 @@
                         class="fw-bold d-inline-block w-auto ms-1"/>)</span>
                     <span>. Review before posting.</span>
                 </div>
+
+                <!-- Lines without a product on an imported bill whose vendor is
+                     known now: the vendor's price list may give them theirs. -->
+                <field name="ai_can_match_products" invisible="1"/>
+                <div class="o_ai_match_products alert alert-info py-1 px-2 mb-2"
+                     role="status"
+                     groups="account.group_account_invoice"
+                     invisible="not ai_can_match_products">
+                    <span>Some lines have no product.</span>
+                    <button name="action_ai_match_products"
+                            type="object" string="Match products"
+                            class="btn-link p-0 ms-1"
+                            help="Look the lines' article codes up in this vendor's price list (Purchase tab of the product). Prices, quantities and taxes stay as on the invoice."/>
+                </div>
             </xpath>
         </field>
     </record>

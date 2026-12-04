@@ -19,6 +19,7 @@ from email.mime.text import MIMEText
 from unittest.mock import patch
 
 try:
+    from odoo.exceptions import UserError
     from odoo.tests import TransactionCase, tagged
 
     from odoo.addons.goodahead_invoice_import.tests.common import ensure_purchase_journal
@@ -502,3 +503,166 @@ class TestFinvoiceSource(TransactionCase):
         self.assertIn("Format not supported", records.error_message)
         self.assertIn("scan.pdf", records.error_message)
         self.assertFalse(records.queue_job_id)
+
+    def test_mail_whose_attachments_carry_content_ids_is_imported(self):
+        """Apple Mail, iOS Mail and Outlook give every attachment a
+        Content-ID. Those are attachments all the same: only a part the body
+        shows as ``cid:`` is inline."""
+        raw = _raw("fi30_simple_invoice.xml")
+        invoice = self._file_part("10045.xml", raw, "application", "xml")
+        invoice.add_header("Content-ID", "<invoice-10045@example.test>")
+        pdf = self._file_part("10045.pdf", TINY_PDF, "application", "pdf")
+        pdf.add_header("Content-ID", "<pdf-10045@example.test>")
+        records = self._mail([invoice, pdf], subject="Lasku 10045 Apple Mail")
+        self.assertEqual(len(records), 1)
+        self.assertNotIn("Format not supported", records.error_message or "")
+        self.assertEqual(records.pdf_attachment_id.name, "10045.pdf")
+        self._perform(records)
+        self.assertEqual(records.state, "imported", records.error_message or "")
+
+    def test_retry_of_a_refused_mail_reads_the_files_kept_with_the_email(self):
+        """A mail refused before 18.0.1.17.0 ("the email has no attachment to
+        import") kept its files only with its chatter message. Retry routes
+        them through the intake again and closes the refused record."""
+        raw = _raw("fi30_simple_invoice.xml")
+        Model = type(self.Import)
+        with patch.object(Model, "_mail_intake_files", return_value=[]):
+            refused = self._mail(
+                [self._file_part("10045.xml", raw, "application", "xml"),
+                 self._file_part("10045.pdf", TINY_PDF, "application", "pdf")],
+                subject="Lasku 10045 refused",
+            )
+        self.assertEqual(refused.state, "failed")
+        self.assertIn("no attachment to import", refused.error_message)
+        before = self.Import.search([]).ids
+
+        action = refused.action_retry()
+
+        new = self.Import.search([("id", "not in", before)])
+        self.assertEqual(len(new), 1)
+        self.assertEqual(action["domain"], [("id", "in", new.ids)])
+        self.assertEqual(new.reader, "finvoice")
+        self.assertEqual(new.source, "email")
+        self.assertEqual(new.source_email, refused.source_email)
+        self.assertEqual(new.pdf_attachment_id.name, "10045.pdf")
+        self.assertEqual(refused.state, "closed")
+        self.assertIn(new.display_name, refused.close_reason)
+        self._perform(new)
+        self.assertEqual(new.state, "imported", new.error_message or "")
+        self.assertEqual(new.move_id.partner_id, self.vendor)
+
+    def test_retry_of_a_refused_mail_already_retried_the_old_way(self):
+        """A refused mail retried before 18.0.1.17.0 got the first reader
+        that claimed it stamped on, and failed again with nothing to read.
+        Retry still reads the files kept with the email."""
+        raw = _raw("fi30_simple_invoice.xml")
+        Model = type(self.Import)
+        with patch.object(Model, "_mail_intake_files", return_value=[]):
+            refused = self._mail(
+                [self._file_part("10045.xml", raw, "application", "xml"),
+                 self._file_part("10045.pdf", TINY_PDF, "application", "pdf")],
+                subject="Lasku 10045 retried before",
+            )
+        refused.reader = "finvoice"
+        before = self.Import.search([]).ids
+
+        refused.action_retry()
+
+        new = self.Import.search([("id", "not in", before)])
+        self.assertEqual(len(new), 1)
+        self.assertEqual(new.reader, "finvoice")
+        self.assertEqual(refused.state, "closed")
+
+    def test_retry_of_a_refused_mail_reads_only_the_email_s_own_files(self):
+        """Files a person added to the record later, in a note or uploaded,
+        are not the email's: Retry reads the email's files only (AC-20b)."""
+        raw = _raw("fi30_simple_invoice.xml")
+        Model = type(self.Import)
+        with patch.object(Model, "_mail_intake_files", return_value=[]):
+            refused = self._mail(
+                [self._file_part("10045.xml", raw, "application", "xml"),
+                 self._file_part("10045.pdf", TINY_PDF, "application", "pdf")],
+                subject="Lasku 10045 noted later",
+            )
+        refused.message_post(body="Our copy", attachments=[("noted.pdf", TINY_PDF)])
+        uploaded = self.env["ir.attachment"].create(
+            {"name": "uploaded.pdf", "raw": TINY_PDF,
+             "res_model": refused._name, "res_id": refused.id}
+        )
+        # Uploaded after the mail arrived, not in the same transaction.
+        self.env.cr.execute(
+            "UPDATE ir_attachment SET create_date = create_date + interval '1 hour' WHERE id = %s",
+            [uploaded.id],
+        )
+        uploaded.invalidate_recordset(["create_date"])
+        routed = []
+        route_files = Model._mail_route_files
+
+        def spy(this, files):
+            routed.extend(name for name, _content, _mimetype in files)
+            return route_files(this, files)
+
+        with patch.object(Model, "_mail_route_files", spy):
+            refused.action_retry()
+        self.assertEqual(sorted(set(routed)), ["10045.pdf", "10045.xml"])
+
+    def test_retry_reads_a_file_kept_twice_once_and_keeps_the_journal(self):
+        """A refused mail with files keeps them twice (its own copies and the
+        chatter's): one import, not two. The journal the alias preset goes
+        on to the new import."""
+        raw = _raw("fi30_simple_invoice.xml")
+        Model = type(self.Import)
+        files = [("10045.xml", raw, "application/xml")]
+        with patch.object(Model, "_mail_route_files", return_value=({}, files)):
+            refused = self._mail(
+                [self._file_part("10045.xml", raw, "application", "xml")],
+                subject="Lasku 10045 kept twice",
+            )
+        kept = self.env["ir.attachment"].search(
+            [("res_model", "=", refused._name), ("res_id", "=", refused.id), ("name", "=", "10045.xml")]
+        )
+        self.assertEqual(len(kept), 2, "the record's copy and the chatter's")
+        second_journal = self.env["account.journal"].create(
+            {"name": "ZZ Second Purchases", "code": "ZZP2", "type": "purchase",
+             "company_id": self.company.id}
+        )
+        refused.journal_id = second_journal
+        before = self.Import.search([]).ids
+
+        refused.action_retry()
+
+        new = self.Import.search([("id", "not in", before)])
+        self.assertEqual(len(new), 1, "one document, one import")
+        self.assertEqual(new.journal_id, second_journal)
+
+    def test_retry_of_a_refused_mail_with_nothing_readable_says_so(self):
+        records = self._mail(
+            [self._file_part("notes.txt", b"ZZ notes", "text", "plain")],
+            subject="Pelkat muistiinpanot",
+        )
+        self.assertEqual(records.state, "failed")
+        with self.assertRaises(UserError):
+            records.action_retry()
+        self.assertEqual(records.state, "failed")
+
+    # -- products from the vendor's price list ------------------------------------
+
+    def test_match_products_works_on_a_finvoice_bill(self):
+        """The Finvoice rows (ArticleIdentifier) are kept like an AI reading,
+        so "Match products" finds the vendor's products on an e-invoice too."""
+        chair = self.env["product.product"].create({"name": "Example Office Chair"})
+        move = self._import_raw(_raw("fi30_simple_invoice.xml"), "10045-match.xml")
+        self.assertEqual(move.partner_id, self.vendor)
+        self.assertFalse(move.invoice_line_ids.product_id)
+        # The price list row is added after the bill came in.
+        self.env["product.supplierinfo"].create(
+            {"partner_id": self.vendor.id, "product_tmpl_id": chair.product_tmpl_id.id,
+             "product_code": "ART-001"}
+        )
+        total = move.amount_total
+        self.assertTrue(move.ai_can_match_products)
+        move.action_ai_match_products()
+        matched = move.invoice_line_ids.filtered("product_id")
+        self.assertEqual(matched.product_id, chair)
+        self.assertEqual(len(matched), 1, "ART-002 has no price list row")
+        self.assertEqual(move.amount_total, total)

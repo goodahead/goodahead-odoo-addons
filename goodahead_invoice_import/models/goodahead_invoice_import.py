@@ -2,8 +2,10 @@
 # License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl).
 
 import dataclasses
+import hashlib
 import json
 import logging
+import re
 
 from datetime import timedelta
 
@@ -12,9 +14,11 @@ from markupsafe import Markup
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
 from odoo.osv import expression
+from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 from odoo.tools import SQL
 from odoo.tools.mimetypes import guess_mimetype
 
+from odoo.addons.queue_job.exception import RetryableJobError
 from odoo.addons.goodahead_einvoice_base.lib.finvoice import rows as finvoice_rows
 from odoo.addons.goodahead_einvoice_base.models.account_move import BUYER_REFERENCE_MAX
 
@@ -24,6 +28,7 @@ from ..lib.import_source import (
     OUTCOME_DUPLICATE,
     OUTCOME_FAILED,
     OUTCOME_IMPORTED,
+    OUTCOME_NOT_INVOICE,
     ImportResult,
     readers_in_order,
 )
@@ -61,6 +66,7 @@ STATE_SELECTION = [
     (lifecycle.STATE_FAILED, "Failed"),
     (lifecycle.STATE_POSSIBLY_LOST, "Possibly lost"),
     (lifecycle.STATE_CLOSED, "Closed without bill"),
+    (lifecycle.STATE_NOT_INVOICE, "Not an invoice"),
 ]
 
 #: The statuses that need an Accountant: counted by the systray.
@@ -68,6 +74,7 @@ ATTENTION_STATES = (
     lifecycle.STATE_FAILED,
     lifecycle.STATE_DUPLICATE,
     lifecycle.STATE_POSSIBLY_LOST,
+    lifecycle.STATE_NOT_INVOICE,
 )
 
 #: Not settled yet: the inbox's "Unsettled" filter.
@@ -76,6 +83,7 @@ UNSETTLED_STATES = (
     lifecycle.STATE_FAILED,
     lifecycle.STATE_DUPLICATE,
     lifecycle.STATE_POSSIBLY_LOST,
+    lifecycle.STATE_NOT_INVOICE,
 )
 
 
@@ -167,6 +175,19 @@ class GoodaheadInvoiceImport(models.Model):
         copy=False,
         help="Set by an Accountant to import this invoice although it looks "
         "like a duplicate.",
+    )
+    not_invoice_kind = fields.Selection(
+        list(lifecycle.NOT_A_BILL_KINDS.items()),
+        string="Document",
+        readonly=True,
+        copy=False,
+        help="What the reading found the document to be, when it is not a bill.",
+    )
+    not_invoice_override = fields.Boolean(
+        readonly=True,
+        copy=False,
+        help="Set by an Accountant to bill this document although the reading "
+        "found it is not an invoice.",
     )
     close_reason = fields.Text(readonly=True, copy=False)
     closed_by_id = fields.Many2one("res.users", string="Closed by", readonly=True, copy=False)
@@ -512,6 +533,8 @@ class GoodaheadInvoiceImport(models.Model):
                 _("Only failed or waiting imports can be retried (this one is '%s').")
                 % self.state
             )
+        if self._mail_was_refused():
+            return self._mail_retry_refused()
         self.write(
             {
                 "state": lifecycle.STATE_WAITING,
@@ -521,9 +544,137 @@ class GoodaheadInvoiceImport(models.Model):
         )
         self._enqueue_import(f"AI Invoice Import (retry): {self.name}")
 
+    def _mail_was_refused(self):
+        """A mail the intake refused (`_mail_refuse`): no reader took any of
+        its files, so the record holds none and a plain retry has nothing to
+        read. Its files are still on the record, kept by the mail gateway
+        with the chatter message.
+
+        Told by the files the record holds, not by its `reader`: a plain
+        retry of a refused mail (before 18.0.1.17.0) stamped the first reader
+        that claimed it, and that record still holds nothing to read."""
+        self.ensure_one()
+        return (
+            self.source == "email"
+            and self.state == lifecycle.STATE_FAILED
+            and not self.pdf_attachment_id
+            and not self.xml_attachment_id
+            and not self.move_id
+        )
+
+    def _mail_retry_refused(self):
+        """Retry of a refused mail: route the files the mail gateway kept on
+        the record through the mail intake again, as if the mail had just
+        arrived, and close this record in favour of the imports it gave.
+        The mail that hit the Content-ID defect (18.0.1.17.0) is retried
+        this way. Refused again when still nothing is readable."""
+        self.ensure_one()
+        attachments = self._mail_own_attachments()
+        # A refused mail with files keeps them twice: the copies
+        # `_mail_refuse` stores and the chatter message's. One document is
+        # read once (review finding); two different files stay two, and so
+        # do the same bytes under two names (a Finvoice pairs its image by
+        # the file name).
+        files = []
+        seen = set()
+        for attachment in attachments:
+            content = attachment.raw or b""
+            key = (attachment.name, hashlib.sha1(content).hexdigest())
+            if key in seen:
+                continue
+            seen.add(key)
+            files.append((attachment.name, content, attachment.mimetype))
+        routes, _unaccepted = self._mail_route_files(files)
+        if not routes:
+            raise UserError(
+                _(
+                    "None of the files of this email can be imported (%(files)s).",
+                    files=", ".join(name for name, _c, _m in files) or _("no files"),
+                )
+            )
+        # What the alias preset on the refused record goes on (review finding):
+        # a bill must not fall back to the company's first purchase journal.
+        values = {"source_email": self.source_email or ""}
+        if self.journal_id:
+            values["journal_id"] = self.journal_id.id
+        if self.upload_move_type:
+            values["upload_move_type"] = self.upload_move_type
+        msg_dict = {"subject": self.name, "email_from": self.source_email or ""}
+        records = self.browse()
+        for source_key, route in routes.items():
+            records |= self._source_receive_mail(
+                source_key,
+                route["files"],
+                route["companions"],
+                self.company_id,
+                dict(values),
+                msg_dict,
+            )
+        self.action_close_without_bill(
+            _("Read again from its email: %s", ", ".join(records.mapped("display_name")))
+        )
+        for record in records:
+            record.message_post(
+                body=_("Read again from the email of import %s.", self.display_name)
+            )
+        return {
+            "type": "ir.actions.act_window",
+            "res_model": self._name,
+            "view_mode": "list,form",
+            "domain": [("id", "in", records.ids)],
+            "name": _("Imports from the email"),
+        }
+
+    def _mail_own_attachments(self):
+        """The files of the email this record came from (AC-20b): those of
+        its incoming email message, and the copies the intake stored with the
+        record when it was created (`_mail_refuse`), in that same
+        transaction. A file a person added later, in a note or uploaded, is
+        not the email's."""
+        self.ensure_one()
+        on_record = self.env["ir.attachment"].search(
+            [("res_model", "=", self._name), ("res_id", "=", self.id)], order="id"
+        )
+        messages = self.message_ids
+        emailed = messages.filtered(lambda m: m.message_type == "email").attachment_ids
+        posted = messages.attachment_ids
+        stored = (on_record - posted).filtered(
+            lambda a: a.create_date and a.create_date <= self.create_date
+        )
+        return on_record & (emailed | stored)
+
+    def action_retry_selected(self):
+        """The list's "Retry" action: retry every selected record, or none.
+        Every record is checked before anything is queued, so one record that
+        can't be retried leaves the whole selection as it was."""
+        blocked = self.filtered(
+            lambda r: r.move_id
+            or r.state not in (lifecycle.STATE_FAILED, lifecycle.STATE_WAITING)
+            or r.display_state == lifecycle.STATE_PROCESSING
+        )
+        if blocked:
+            raise UserError(
+                _(
+                    "Only failed or waiting imports without a vendor bill can be "
+                    "retried, and not while they are being imported: %(names)s.",
+                    names=blocked._names_for_message(),
+                )
+            )
+        for record in self:
+            record.action_retry()
+        return True
+
     # ------------------------------------------------------------------
     # Recovery actions
     # ------------------------------------------------------------------
+
+    def _names_for_message(self, limit=10):
+        """The records' names for an error message: the first `limit`, then
+        how many more — a mass action can select hundreds."""
+        names = ", ".join(self[:limit].mapped("display_name"))
+        if len(self) <= limit:
+            return names
+        return _("%(names)s and %(count)s more", names=names, count=len(self) - limit)
 
     def _check_not_processing(self, action_label):
         for record in self:
@@ -563,7 +714,7 @@ class GoodaheadInvoiceImport(models.Model):
                 _(
                     "Only unsettled imports can be closed; %(names)s already "
                     "is imported or closed.",
-                    names=", ".join(settled.mapped("display_name")),
+                    names=settled._names_for_message(),
                 )
             )
         self._check_not_processing(_("close"))
@@ -591,7 +742,7 @@ class GoodaheadInvoiceImport(models.Model):
             raise UserError(
                 _(
                     "Only imports closed without bill can be reopened (%(names)s).",
-                    names=", ".join(not_closed.mapped("display_name")),
+                    names=not_closed._names_for_message(),
                 )
             )
         with_bill = self.filtered("move_id")
@@ -600,7 +751,7 @@ class GoodaheadInvoiceImport(models.Model):
                 _(
                     "%(names)s already has a vendor bill linked; reopening would "
                     "import it a second time.",
-                    names=", ".join(with_bill.mapped("display_name")),
+                    names=with_bill._names_for_message(),
                 )
             )
         for record in self:
@@ -639,7 +790,7 @@ class GoodaheadInvoiceImport(models.Model):
                 _(
                     "Only imports flagged as duplicates can be imported anyway "
                     "(%(names)s).",
-                    names=", ".join(not_duplicate.mapped("display_name")),
+                    names=not_duplicate._names_for_message(),
                 )
             )
         self._check_not_processing(_("import"))
@@ -662,6 +813,81 @@ class GoodaheadInvoiceImport(models.Model):
             record._enqueue_import(f"Invoice Import (duplicate override): {record.name}")
         return True
 
+    def action_import_not_invoice(self):
+        """"Create bill anyway" on a record the reading found is not a bill:
+        an Accountant says it is one. Imported from the stored reading, never
+        read again (it was paid for); the not-a-bill stop is skipped, the
+        duplicate rule still runs."""
+        wrong_state = self.filtered(lambda r: r.state != lifecycle.STATE_NOT_INVOICE)
+        if wrong_state:
+            raise UserError(
+                _(
+                    "Only imports found not to be invoices can be billed this way "
+                    "(%(names)s).",
+                    names=wrong_state._names_for_message(),
+                )
+            )
+        self._check_not_processing(_("import"))
+        for record in self:
+            record.write(
+                {
+                    "state": lifecycle.STATE_WAITING,
+                    "not_invoice_override": True,
+                    "error_message": False,
+                    "failure_kind": False,
+                }
+            )
+            record.message_post(
+                body=_("Marked to bill although the reading found it is not an invoice.")
+            )
+            stored = record._import_override_stored_data()
+            if stored is not None:
+                record._reimport_from_extraction(stored)
+                continue
+            record._enqueue_import(f"Invoice Import (not-an-invoice override): {record.name}")
+        return True
+
+    def _import_not_invoice_stop(self, invoice_data, extra_vals=None):
+        """The record stops as ``not_invoice`` when the reading says the
+        document is not a bill (an order confirmation, a contract...).
+        Returns an `ImportResult`, or None when the import may go on. Skipped
+        once an Accountant chose to bill it anyway."""
+        self.ensure_one()
+        if self.not_invoice_override:
+            return None
+        kind = lifecycle.not_a_bill_kind(invoice_data)
+        if not kind:
+            return None
+        vals = dict(extra_vals or {})
+        vals.update(
+            {
+                "state": lifecycle.STATE_NOT_INVOICE,
+                "not_invoice_kind": kind,
+                "error_message": False,
+                "failure_kind": False,
+            }
+        )
+        self.write(vals)
+        label = dict(self._fields["not_invoice_kind"]._description_selection(self.env))[kind]
+        self.message_post(
+            body=_(
+                "Not billed: the reading found this is not an invoice but: "
+                "%(kind)s. Close it without a bill, or create a bill anyway if it "
+                "is an invoice after all.",
+                kind=label,
+            )
+        )
+        _logger.info("Invoice Import %s [import.not_invoice]: %s", self.id, kind)
+        Move = self.env["account.move"]
+        return ImportResult(
+            OUTCOME_NOT_INVOICE,
+            move=Move,
+            duplicate_of=Move,
+            code="import.not_invoice",
+            message=_("Not an invoice: %s", label),
+            detail=f"NOT AN INVOICE: {kind}",
+        )
+
     def _import_override_stored_data(self):
         """The stored invoice data a duplicate override imports from, or None
         when the record is to be read again (see `action_override_duplicate`)."""
@@ -683,7 +909,7 @@ class GoodaheadInvoiceImport(models.Model):
                 _(
                     "Only imports shown as possibly lost can be imported this way "
                     "(%(names)s).",
-                    names=", ".join(not_lost.mapped("display_name")),
+                    names=not_lost._names_for_message(),
                 )
             )
         self._check_not_processing(_("import"))
@@ -1025,7 +1251,15 @@ class GoodaheadInvoiceImport(models.Model):
     @api.model
     def _mail_intake_files(self, msg_dict):
         """The mail's attachments as ``(filename, bytes, mimetype)``, inline
-        parts left out."""
+        parts left out.
+
+        🔴 INLINE MEANS THE BODY SHOWS IT, not that the part has a Content-ID.
+        Core gives every named part with that header a ``cid``, and Apple
+        Mail, iOS Mail and Outlook put one on each attachment, PDFs included:
+        a filter on ``cid`` alone dropped every file of such a mail and
+        refused it as having none. A part is left out only when the body
+        refers to it as ``cid:…`` (core's own rule for inline pictures)."""
+        body_cids = set(re.findall(r"cid:([^\"'\s>)]+)", msg_dict.get("body") or ""))
         files = []
         for attachment in msg_dict.get("attachments") or []:
             name = attachment[0] if len(attachment) > 0 else ""
@@ -1035,7 +1269,7 @@ class GoodaheadInvoiceImport(models.Model):
                 if len(attachment) > 2 and isinstance(attachment[2], dict)
                 else {}
             )
-            if info.get("cid"):
+            if info.get("cid") and info["cid"] in body_cids:
                 continue
             if isinstance(content, str):
                 # The mail parser hands text parts (text/xml) over decoded;
@@ -1273,6 +1507,11 @@ class GoodaheadInvoiceImport(models.Model):
                 "extraction_data": json.dumps(data, indent=2, ensure_ascii=False),
                 **lifecycle.invoice_identity_values(data),
             }
+        # Before the validator: a contract or an order confirmation need not
+        # carry the totals a bill must.
+        stop = self._import_not_invoice_stop(data, extra_vals=stored)
+        if stop:
+            return stop
         try:
             self._import_validator()._validate_extraction(data)
         except InvoiceTotalsError as e:
@@ -1530,9 +1769,9 @@ class GoodaheadInvoiceImport(models.Model):
         )
         return self.env["account.move"].browse(earlier.move_id.ids)
 
-    def _import_failed(self, code, message, detail, extra_vals=None):
+    def _import_failed(self, code, message, detail, extra_vals=None, kind="data"):
         """`_fail` the record and say so as an `ImportResult`."""
-        self._fail(code, message, extra_vals=extra_vals)
+        self._fail(code, message, extra_vals=extra_vals, kind=kind)
         Move = self.env["account.move"]
         return ImportResult(
             OUTCOME_FAILED,
@@ -1579,6 +1818,47 @@ class GoodaheadInvoiceImport(models.Model):
             extra_attachments=ai_result.get("extra_attachments"),
         )
         return result.detail
+
+    def _import_retry_concurrent_update(self, error):
+        """Another transaction changed a row this import writes (two bills
+        of one vendor imported at once). Nothing is wrong with the document:
+        the whole run is rolled back, bill included, and run again. In a
+        queue job with a try left as a `RetryableJobError`, which counts
+        against the job's retries; elsewhere the error itself, which the
+        server retries for a request.
+
+        🔴 ON THE JOB'S LAST TRY IT RETURNS, and the caller records the
+        failure on the import (AC-08c). Raised there, queue_job fails the
+        job and the import keeps showing waiting with no reason. An AI
+        reading's job has ONE try (max_retries 1), so for it the first
+        conflict is the last."""
+        if not self.env.context.get("job_uuid"):
+            raise error
+        if not self._import_job_is_last_try():
+            _logger.info(
+                "Invoice import %s hit a concurrent update; the run is retried: %s",
+                self.id,
+                error,
+            )
+            raise RetryableJobError(
+                f"Concurrent update, retried: {error}", seconds=10
+            ) from error
+        _logger.warning(
+            "Invoice import %s hit a concurrent update on its job's last try: %s",
+            self.id,
+            error,
+        )
+
+    def _import_job_is_last_try(self):
+        """Whether the running job has no try left after this one. A job
+        that is not stored, or retries without end, has tries left."""
+        uuid = self.env.context.get("job_uuid")
+        job = uuid and self.env["queue.job"].sudo().search([("uuid", "=", uuid)], limit=1)
+        if not job or not job.max_retries:
+            return False
+        # `retry` counts the tries before this one (queue_job increments it
+        # in memory while performing and stores it on a retryable error).
+        return job.retry + 1 >= job.max_retries
 
     def _import_build_bill(self, extracted, xml_bytes, usage=None,
                            model_name=None, meta=None, policy=None,
@@ -1666,6 +1946,25 @@ class GoodaheadInvoiceImport(models.Model):
         # override re-imports from it), before any bill exists. Until
         # the core/source split a duplicate PDF became a second draft bill carrying core's
         # non-blocking "same reference" warning.
+        # Not a bill at all (an order confirmation, a contract...): stopped
+        # after the reading is kept, before the duplicate rule and the bill.
+        stop = self._import_not_invoice_stop(extracted)
+        if stop:
+            return stop
+        # Billed anyway (`action_import_not_invoice`) and read again by a
+        # retry: the reader generates no document for a non-bill, so it is
+        # generated here from the reading, as the override's first run does.
+        if not xml_bytes and lifecycle.not_a_bill_kind(extracted):
+            try:
+                xml_bytes = AccountMove._ai_generate_ubl_from_extracted(extracted, company)
+            except Exception as e:
+                _logger.exception("UBL generation failed for import %s", self.id)
+                return self._import_failed(
+                    "import.invalid_data",
+                    f"UBL generation failed: {e}",
+                    f"FAILED: {e}",
+                    extra_vals=extraction_vals,
+                )
         if check_duplicate:
             stop = self._import_duplicate_stop(extracted, policy)
             if stop:
@@ -1719,6 +2018,18 @@ class GoodaheadInvoiceImport(models.Model):
                 f"FAILED: {e}",
                 extra_vals=extraction_vals,
             )
+        except PG_CONCURRENCY_EXCEPTIONS_TO_RETRY as e:
+            self._import_retry_concurrent_update(e)
+            return self._import_failed(
+                "import.concurrent_update",
+                _(
+                    "Another import changed the same records at the same time, "
+                    "on every try. Nothing is wrong with the document: retry it."
+                ),
+                f"FAILED: {e}",
+                extra_vals=extraction_vals,
+                kind="interrupted",
+            )
         except Exception as e:
             _logger.exception("Odoo import failed for invoice import %s", self.id)
             return self._import_failed(
@@ -1756,6 +2067,9 @@ class GoodaheadInvoiceImport(models.Model):
                 self._import_einvoice_references(extracted, move)
                 self._import_keep_stated_row_amounts(extracted, move)
         except Exception as e:
+            if isinstance(e, PG_CONCURRENCY_EXCEPTIONS_TO_RETRY):
+                # Returns on the job's last try only: the failure below.
+                self._import_retry_concurrent_update(e)
             _logger.exception(
                 "Post-import processing failed for import %s (move %s already "
                 "created)",
@@ -2116,6 +2430,9 @@ class GoodaheadInvoiceImport(models.Model):
         for record in self.search(domain, limit=limit, order="write_date desc"):
             if record.display_state == lifecycle.STATE_DUPLICATE:
                 detail = _("Duplicate of %s", record.duplicate_of_move_id.display_name or "?")
+            elif record.display_state == lifecycle.STATE_NOT_INVOICE:
+                kinds = dict(record._fields["not_invoice_kind"]._description_selection(self.env))
+                detail = _("Not an invoice: %s", kinds.get(record.not_invoice_kind, "?"))
             else:
                 detail = record.error_message or labels.get(record.display_state, "")
             imports.append(

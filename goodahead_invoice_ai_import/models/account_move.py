@@ -8,6 +8,7 @@ from markupsafe import Markup
 from odoo import api, models
 
 from odoo.addons.goodahead_invoice_import.lib import pdf_currency
+from odoo.addons.goodahead_invoice_import.lib.import_record import not_a_bill_kind
 from odoo.addons.goodahead_invoice_import.lib.invoice_data import (
     CURRENCY_MARKING_KEY,
     currency_marking_verdict,
@@ -116,7 +117,13 @@ class AccountMove(models.Model):
 
         extracted = result["data"]
         usage = result["usage"]
-        xml_bytes = self._ai_generate_ubl_from_extracted(extracted, company)
+        # Not a bill (an order confirmation, a contract...): no document is
+        # generated; the import keeps the reading and stops the record.
+        xml_bytes = (
+            None
+            if not_a_bill_kind(extracted)
+            else self._ai_generate_ubl_from_extracted(extracted, company)
+        )
 
         # Record the model that was actually used, not the one that was asked
         # for: when `requested_model` is None the resolver picked it, and the

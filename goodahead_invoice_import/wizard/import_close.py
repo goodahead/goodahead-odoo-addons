@@ -18,6 +18,13 @@ class GoodaheadInvoiceImportClose(models.TransientModel):
     )
     reason = fields.Text(required=True)
     is_apix = fields.Boolean(compute="_compute_is_apix")
+    import_count = fields.Integer(compute="_compute_import_count")
+
+    @api.depends("import_ids")
+    def _compute_import_count(self):
+        # The list's mass action closes many at once; the dialog says how many.
+        for wizard in self:
+            wizard.import_count = len(wizard.import_ids)
 
     @api.depends("import_ids")
     def _compute_is_apix(self):

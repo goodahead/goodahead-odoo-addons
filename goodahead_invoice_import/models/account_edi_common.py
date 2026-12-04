@@ -46,8 +46,8 @@ class AccountEdiCommon(models.AbstractModel):
     def _import_partner(self, company_id, name, phone, email, vat, **kwargs):
         """Never create a vendor, and never match an impossible one, in our decodes.
 
-        Core creates a partner here when nothing matches and both ``name`` and
-        ``vat`` are set. Its match step has no such condition and can resolve
+        Core creates a partner here when nothing matches and ``name`` is set
+        (builds before December 2026 also required ``vat``). Its match step has no such condition and can resolve
         the seller to the company's own partner (e.g. by phone), so the
         retrieval runs first on every AI decode. On a legitimate match core's
         own result is returned.
@@ -100,13 +100,10 @@ class AccountEdiCommon(models.AbstractModel):
             )
             return Partner, [Partner._ai_refused_vendor_message(partner, reason)]
 
-        # Core's own create guard: where it cannot fire, core's behaviour is right.
-        if not (name and vat):
-            return super()._import_partner(
-                company_id, name, phone, email, vat, **kwargs
-            )
-
-        if partner:
+        # Without a name no build of core creates, so core's behaviour is right.
+        # Not gated on the VAT: 18.0 builds from December 2026 (odoo/odoo
+        # 7c463806c4) create from the name alone.
+        if not name or partner:
             return super()._import_partner(
                 company_id, name, phone, email, vat, **kwargs
             )

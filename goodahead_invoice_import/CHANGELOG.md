@@ -8,6 +8,137 @@ that was installed at that version.
 
 ---
 
+18.0.1.18.2 — a collision on the last try fails the import; Retry of a refused mail reads the mail's files only.
+
+### Fixed
+
+- **An import that collides with another import on its job's last try**
+  is now failed with a plain-language reason (another import changed the
+  same records at the same time; nothing is wrong with the document;
+  retry it), naming the bill when one was already built. Before, the job
+  failed and the import kept showing *waiting* with no reason. An AI
+  reading's job has one try, so every such collision ended that way
+  (review finding).
+- **Retry of a refused mail reads only the files the mail brought.** A
+  file a person later posted in a note or uploaded to the record was
+  read too and became an import of its own (review finding).
+
+---
+
+18.0.1.18.1 — Match products compares article codes exactly.
+
+### Fixed
+
+- **Codes that differ only in spacing** ("AB 12" and "AB  12") are no
+  longer taken for the same product when two lines share a label (review
+  finding). The rows count as interchangeable only when their codes are
+  exactly the ones the price-list lookup uses.
+
+---
+
+18.0.1.18.0 — no invented vendor without a VAT; Match products pairs labels first.
+
+### Fixed
+
+- **A document without a VAT number no longer lets core create a vendor.**
+  The guard against invented vendors let core run untouched when the
+  document printed no VAT, because core then never created one. Odoo 18.0
+  builds from December 2026 (odoo/odoo 7c463806c4) create a vendor from the
+  name alone on that path. An AI reading with no matching vendor is now left
+  without one whatever it printed, on every 18.0 build.
+- **Match products no longer pairs a line by its position** (review
+  findings). An equal line count did not prove a line was still its
+  document row: an edited line could take the row of a line that kept its
+  label, and a line added where one was deleted could take the deleted
+  line's product. A line is now paired only by its label; a line whose
+  label was edited, or that was added, is left for a person.
+- **The same product on several lines** is matched whatever was deleted or
+  added: rows that share a label and carry the same codes are
+  interchangeable. Rows that share a label but differ in code still pair
+  only while none of their lines is missing.
+
+---
+
+18.0.1.17.0 — mail from Apple Mail and Outlook; Retry of a refused email;
+concurrent imports. (Numbered with the 19.0 line, which shipped these fixes
+as 19.0.1.15.0 to 19.0.1.17.0.)
+
+### Fixed
+
+- **Email whose attachments carry a Content-ID.** Apple Mail, iOS Mail and
+  Outlook give every attachment one, and the intake took each such part for
+  an inline picture: the mail failed with "the email has no attachment to
+  import" although its PDFs were there. Only a part the body shows (`cid:`)
+  is left out now.
+- **Retry on an email that was refused** ("the email has no attachment to
+  import", "Format not supported") reads the files kept with the email's
+  chatter message again through the mail intake, as if the mail had just
+  arrived. The new imports open, and the refused record is closed with a
+  reason naming them. When still nothing is readable, Retry says so and
+  changes nothing. A refused email is recognised by the files it holds (no
+  PDF, no XML), so one already retried the old way is read again too. The
+  journal and move type the alias set go on to the new imports, and a file
+  the email kept twice is read once.
+- **Two imports at once.** When two bills of the same vendor are imported at
+  the same moment, one of them can hit "could not serialize access due to
+  concurrent update". It used to fail with a half-processed bill; now the
+  run is rolled back and retried (a queue job within its retries).
+- **"Create bill anyway", then Retry.** A retry that reads the document again
+  now builds the bill instead of failing on the missing document.
+- **Match products** no longer pairs lines that share a label in order once
+  a line was deleted or added: such a line falls back to its position, and
+  only while the bill has as many lines as the document. A bill line is
+  paired by the label its core wrote: newer 18.0 builds prefix the article
+  code ("[ART-1] Chair"), which tells rows printing the same name apart;
+  older builds label a line as printed, so after a deletion such rows cannot
+  be told apart and are left without a product rather than given a
+  neighbour's. The chatter no longer
+  blames the price list when a line could not be paired.
+- **Printed name** differing only in punctuation ("Northwind Furniture AB.")
+  is now remembered too: the exact-name match would still miss it.
+
+---
+
+18.0.1.14.0 — products after a vendor is picked; documents that are not bills.
+
+### Added
+
+- **Products when the vendor is picked.** Choosing a vendor from the
+  suggested candidates now looks the bill's lines up in that vendor's price
+  list (the product's vendor rows and vendor product codes), by the article
+  codes the import kept. Only lines without a product get one; quantity,
+  price, discount and taxes stay as on the invoice. A code two products carry
+  for the vendor matches neither. The chatter says how many lines matched.
+- A **Match products** link on a draft imported bill does the same when the
+  vendor was set by hand.
+- **The printed name is remembered.** When the printed seller name differs
+  from the picked vendor's ("Northwind Furniture" for "Northwind Furniture AB"), it is
+  stored as the vendor's *printed name* identifier, and the vendor's next bill
+  is recognised at import, after the exact name and never before it. A name
+  learned for two vendors matches neither.
+- **Not an invoice.** A new import status for a document the reading found is
+  not a bill (order confirmation, contract...): no bill is created, it counts
+  as needing attention, and it can be closed without a bill (also from the
+  list) or billed anyway with **Create bill anyway**.
+
+---
+
+18.0.1.13.0 — mass actions in the inbox.
+
+### Added
+
+- The inbox list's *Actions* menu has **Close without bill**, **Retry** and
+  **Reopen** for every selected record. After a switch from another
+  connector, the invoices booked before the switch come in as duplicates and
+  can now be closed together with one reason; for APIX records each package is
+  then marked received, so it is not listed again.
+- Each mass action checks the whole selection first and changes nothing when
+  one record does not qualify. Error messages name the first ten records and
+  count the rest. The close dialog says how many records it closes.
+- *Create bill anyway* stays on the form only: it books bills.
+
+---
+
 18.0.1.12.5 — security fixes.
 
 ### Security

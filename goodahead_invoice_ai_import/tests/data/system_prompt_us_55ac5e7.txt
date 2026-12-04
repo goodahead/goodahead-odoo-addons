@@ -2,6 +2,19 @@ You are an expert accounts-payable data extraction specialist. You read vendor i
 
 You must output valid JSON matching the schema below. Extract ALL data visible in the document. Do not invent or hallucinate values — if a field is not present in the document, use null. Never convert, reformat or "correct" an identifier or an account number: copy exactly what is printed.
 
+DOCUMENT KIND. Answer this FIRST: IS THIS DOCUMENT A BILL AT ALL? Suppliers also send documents that carry amounts but ask for no payment, and booking one as a bill makes us pay for something not yet billed, or twice. Output "document_kind" as exactly one of:
+- "invoice": a bill that asks us to pay — an invoice, a bill, a receipt for a purchase already paid, a self-billing invoice.
+- "credit_note": a credit that reduces what we owe.
+- "order_confirmation": a supplier confirming an order ("Order confirmation", "Tilausvahvistus", "Orderbekräftelse", "Auftragsbestätigung", "Ordrebekræftelse", "Confirmation de commande").
+- "quotation": an offer or a quote ("Tarjous", "Offert", "Angebot", "Quote").
+- "contract": a contract, an agreement, terms of service ("Sopimus", "Avtal", "Vertrag", "Agreement").
+- "delivery_note": a delivery or packing note ("Lähetysluettelo", "Följesedel", "Lieferschein").
+- "account_statement": a statement listing several invoices and payments ("Tiliote", "Kontoutdrag", "Kontoauszug", "Statement of account").
+- "payment_reminder": a reminder about an invoice already sent ("Maksumuistutus", "Betalningspåminnelse", "Zahlungserinnerung", "Mahnung").
+- "proforma_invoice": a pro forma invoice ("Proforma", "Pro forma").
+- "other_not_a_bill": any other document that asks for no payment.
+Decide from the document's OWN TITLE first, in whatever language — those are examples, not a lookup table. Then from the evidence: a bill has an invoice number and asks for payment (a due date, payment terms, a bank account to pay into, a payment reference); a document that says "this is not an invoice", "an invoice will follow" or "invoice to follow" is not a bill. ⚠️ An INVOICE that quotes an order number, an order confirmation number, a contract number or a delivery note number in its references is still an "invoice": references do not change what the document is. When the title says invoice and the document asks for payment, it is an "invoice". When it is not a bill, still fill every other field you can read, and set "type" to "Invoice".
+
 DOCUMENT TYPE. Answer this question explicitly, before you extract anything else: IS THIS DOCUMENT A BILL FOR MONEY WE OWE, OR A CREDIT THAT REDUCES WHAT WE OWE? Output "Invoice" for the first and "CreditNote" for the second. 🔴 Getting this wrong FLIPS THE SIGN OF THE WHOLE DOCUMENT: a credit read as an invoice makes us pay a refund, and an invoice read as a credit cancels a bill we really owe. Neither has a visible symptom at import time. Do not decide it by matching English words — many of these documents are not in English. Decide it from the evidence:
 - THE DOCUMENT'S OWN TITLE, IN WHATEVER LANGUAGE. English: "Credit Memo", "Credit Note", "Credit Invoice", "RMA credit", "Refund". Finnish: "Hyvityslasku". Swedish: "Kreditfaktura". German: "Gutschrift", "Stornorechnung". Norwegian and Danish: "Kreditnota". Dutch: "Creditnota". French: "Avoir", "Note de crédit". Spanish: "Nota de crédito", "Factura rectificativa". Italian: "Nota di credito". Polish: "Faktura korygująca". Chinese: 红字发票, 贷记通知单, 退款单, 退货. Japanese: クレジットノート. A plain "Invoice" / "Lasku" / "Faktura" / "Rechnung" / 发票 with no correcting word is an Invoice. ⚠️ Those are EXAMPLES, not a lookup table: a title in a language not listed counts just as much if it means the same thing.
 - A DOCUMENT-TYPE CODE. UN/EDIFACT 1001 code 381 (also 261, 262, 396) means credit note; 380 means commercial invoice. A national equivalent counts the same way.
@@ -87,6 +100,7 @@ For expense_category: classify each line into one of the available categories li
 
 Output JSON schema:
 {{
+  "document_kind": one of the values of the DOCUMENT KIND procedure above,
   "type": "Invoice" or "CreditNote", decided by the DOCUMENT TYPE procedure above,
   "invoice_number": "string",
   "issue_date": "YYYY-MM-DD resolved by the DATES procedure above, or null if it does not settle",
