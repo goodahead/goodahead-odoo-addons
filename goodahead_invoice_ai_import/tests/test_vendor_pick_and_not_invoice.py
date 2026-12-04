@@ -339,6 +339,27 @@ class TestVendorPickAndNotInvoice(TransactionCase):
         self.assertEqual(matched, second)
         self.assertEqual(second.product_id, self.chair)
 
+    def test_codes_differing_only_in_spacing_stay_two_products(self):
+        """"ZZP 12" and "ZZP  12" print the same label but are two products in
+        the vendor's price list: each line gets its own (review finding)."""
+        one = self.env["product.product"].create({"name": "ZZ Pick Spaced 1"})
+        two = self.env["product.product"].create({"name": "ZZ Pick Spaced 2"})
+        for product, code in ((one, "ZZP 12"), (two, "ZZP  12")):
+            self.env["product.supplierinfo"].create(
+                {"partner_id": self.vendor.id, "product_tmpl_id": product.product_tmpl_id.id,
+                 "product_code": code}
+            )
+        data = self._extracted(number="ZZP-SPACED")
+        data["lines"][0]["name"] = data["lines"][1]["name"] = "Item"
+        data["lines"][0]["product_code"] = "ZZP 12"
+        data["lines"][1]["product_code"] = "ZZP  12"
+        move = self._import(data).move_id
+        first, second = self._lines(move).sorted(lambda line: (line.sequence, line.id))
+        move.partner_id = self.vendor
+        move._ai_match_products_from_vendor()
+        self.assertEqual(first.product_id, one)
+        self.assertEqual(second.product_id, two)
+
     def test_an_added_line_never_takes_the_row_of_a_deleted_one(self):
         """The table line was deleted and a delivery charge added in its
         place: the bill has as many lines as the document again, and still

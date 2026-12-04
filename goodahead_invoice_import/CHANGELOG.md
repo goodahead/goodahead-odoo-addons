@@ -8,6 +8,17 @@ that was installed at that version.
 
 ---
 
+19.0.1.18.1 — Match products compares article codes exactly.
+
+### Fixed
+
+- **Codes that differ only in spacing** ("AB 12" and "AB  12") are no
+  longer taken for the same product when two lines share a label (review
+  finding). The rows count as interchangeable only when their codes are
+  exactly the ones the price-list lookup uses.
+
+---
+
 19.0.1.18.0 — no invented vendor without a VAT; Match products pairs labels first.
 
 ### Fixed

@@ -2348,11 +2348,11 @@ class AccountMove(models.Model):
 
     @staticmethod
     def _ai_document_row_codes(row):
-        """The codes a document line is looked up by, normalised: two rows
-        with the same codes give the same product."""
-        return tuple(
-            " ".join(str(row.get(key) or "").split()) for key in ("product_code", "barcode")
-        )
+        """The codes a document line is looked up by, exactly as the lookup
+        (`_ai_vendor_supplierinfo_domain`) uses them: two rows with the same
+        codes give the same product. Not normalised (review finding): "AB  12"
+        and "AB 12" can be two products."""
+        return tuple(row.get(key) or "" for key in ("product_code", "barcode"))
 
     def _ai_match_products_from_vendor(self):
         """Give each bill line that has no product the vendor's product, found
