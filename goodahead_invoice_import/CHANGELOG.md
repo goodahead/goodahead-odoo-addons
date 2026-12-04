@@ -8,6 +8,62 @@ that was installed at that version.
 
 ---
 
+19.0.1.17.0 — Retry of a refused email that was already retried.
+
+### Fixed
+
+- **Retry of a refused email that had been retried before 19.0.1.16.0.**
+  That earlier Retry recorded a reader on the email's record and failed
+  again with nothing to read. The record still counted as read, so the
+  new Retry only queued another empty read. A refused email is now
+  recognised by the files it holds (no PDF, no XML), whatever reader it
+  was given.
+
+---
+
+19.0.1.16.0 — Retry of a refused email.
+
+### Fixed
+
+- **Retry on an email that was refused** ("the email has no attachment to
+  import", "Format not supported") reads the files kept with the email's
+  chatter message again through the mail intake, as if the mail had just
+  arrived. The new imports open, and the refused record is closed with a
+  reason naming them. When still nothing is readable, Retry says so and
+  changes nothing. Until now such a record kept no files, so Retry had
+  nothing to read, which left the mails refused by the Content-ID defect
+  fixed in 19.0.1.15.0 without a way back.
+
+---
+
+19.0.1.15.0 — mail from Apple Mail and Outlook; concurrent imports.
+
+### Fixed
+
+- **Email whose attachments carry a Content-ID.** Apple Mail, iOS Mail and
+  Outlook give every attachment one, and the intake took each such part for
+  an inline picture: the mail failed with "the email has no attachment to
+  import" although its PDFs were there. Only a part the body shows (`cid:`)
+  is left out now.
+- **Two imports at once.** When two bills of the same vendor are imported at
+  the same moment, one of them can hit "could not serialize access due to
+  concurrent update". It used to fail with a half-processed bill; now the
+  run is rolled back and retried (a queue job within its retries).
+- **"Create bill anyway", then Retry.** A retry that reads the document again
+  now builds the bill instead of failing on the missing document.
+- **Match products** pairs a bill line with its document row by the full
+  label, article code included ("[ART-1] Chair", as core's decoder names
+  it). Until now it compared the bare name, which never equals such a label,
+  so every line was paired by position only, and a deleted or added line
+  shifted the others onto a neighbour's product. Rows sharing a label
+  without a code fall back to their position, and only while the bill has
+  as many lines as the document. The chatter no longer blames the price
+  list when a line could not be paired.
+- **Printed name** differing only in punctuation ("Northwind Furniture AB.")
+  is now remembered too: the exact-name match would still miss it.
+
+---
+
 19.0.1.14.0 — products after a vendor is picked; documents that are not bills.
 
 ### Added
