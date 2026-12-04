@@ -25,6 +25,7 @@ from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.queue_job.exception import RetryableJobError
+from odoo.addons.queue_job.job import Job
 
 from odoo.addons.goodahead_invoice_import.adapters.ubl_generator import (
     generate_peppol_invoice_xml,
@@ -498,6 +499,37 @@ class TestVendorPickAndNotInvoice(TransactionCase):
                 self._run(in_request, self._extracted(number="CC-2"))
         for record in in_job | in_request:
             self.assertNotEqual(record.state, "failed", "nothing is wrong with the document")
+
+    def _last_try(self, record):
+        """``record`` as its job's last try runs it: an AI reading's job has
+        one try (max_retries 1), so its first try is its last."""
+        job = Job(record._process_import, max_retries=1)
+        job.store()
+        return record.with_context(job_uuid=job.uuid)
+
+    def test_a_concurrent_update_on_the_last_try_fails_the_import_with_a_reason(self):
+        """No try left: the import says why it stopped, instead of a failed job
+        behind an import that still shows waiting."""
+        Model = type(self.Import)
+        record = self._new_record()
+        with patch.object(Model, "_import_create_and_decode", self._serialization_failure):
+            self._run(self._last_try(record), self._extracted(number="CC-3"))
+        self.assertEqual(record.state, "failed")
+        self.assertEqual(record.failure_kind, "interrupted")
+        self.assertIn("at the same time", record.error_message)
+        self.assertFalse(record.move_id)
+
+    def test_a_concurrent_update_after_the_bill_on_the_last_try_fails_the_import(self):
+        """The bill was built and post-processing hit the conflict on the last
+        try: the import is failed and names the bill, as any other
+        post-processing failure."""
+        Model = type(self.Import)
+        record = self._new_record()
+        with patch.object(Model, "_import_einvoice_references", self._serialization_failure):
+            self._run(self._last_try(record), self._extracted(number="CC-4"))
+        self.assertEqual(record.state, "failed")
+        self.assertTrue(record.move_id)
+        self.assertIn(f"vendor bill id {record.move_id.id}", record.error_message)
 
     def test_the_prompt_asks_what_the_document_is(self):
         prompt = build_system_prompt(LOCALE_US)

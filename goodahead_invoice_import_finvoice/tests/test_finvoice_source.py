@@ -573,6 +573,39 @@ class TestFinvoiceSource(TransactionCase):
         self.assertEqual(new.reader, "finvoice")
         self.assertEqual(refused.state, "closed")
 
+    def test_retry_of_a_refused_mail_reads_only_the_email_s_own_files(self):
+        """Files a person added to the record later, in a note or uploaded,
+        are not the email's: Retry reads the email's files only (AC-20b)."""
+        raw = _raw("fi30_simple_invoice.xml")
+        Model = type(self.Import)
+        with patch.object(Model, "_mail_intake_files", return_value=[]):
+            refused = self._mail(
+                [self._file_part("10045.xml", raw, "application", "xml"),
+                 self._file_part("10045.pdf", TINY_PDF, "application", "pdf")],
+                subject="Lasku 10045 noted later",
+            )
+        refused.message_post(body="Our copy", attachments=[("noted.pdf", TINY_PDF)])
+        uploaded = self.env["ir.attachment"].create(
+            {"name": "uploaded.pdf", "raw": TINY_PDF,
+             "res_model": refused._name, "res_id": refused.id}
+        )
+        # Uploaded after the mail arrived, not in the same transaction.
+        self.env.cr.execute(
+            "UPDATE ir_attachment SET create_date = create_date + interval '1 hour' WHERE id = %s",
+            [uploaded.id],
+        )
+        uploaded.invalidate_recordset(["create_date"])
+        routed = []
+        route_files = Model._mail_route_files
+
+        def spy(this, files):
+            routed.extend(name for name, _content, _mimetype in files)
+            return route_files(this, files)
+
+        with patch.object(Model, "_mail_route_files", spy):
+            refused.action_retry()
+        self.assertEqual(sorted(set(routed)), ["10045.pdf", "10045.xml"])
+
     def test_retry_reads_a_file_kept_twice_once_and_keeps_the_journal(self):
         """A refused mail with files keeps them twice (its own copies and the
         chatter's): one import, not two. The journal the alias preset goes

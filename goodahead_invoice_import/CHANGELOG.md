@@ -8,6 +8,23 @@ that was installed at that version.
 
 ---
 
+19.0.1.18.2 — a collision on the last try fails the import; Retry of a refused mail reads the mail's files only.
+
+### Fixed
+
+- **An import that collides with another import on its job's last try**
+  is now failed with a plain-language reason (another import changed the
+  same records at the same time; nothing is wrong with the document;
+  retry it), naming the bill when one was already built. Before, the job
+  failed and the import kept showing *waiting* with no reason. An AI
+  reading's job has one try, so every such collision ended that way
+  (review finding).
+- **Retry of a refused mail reads only the files the mail brought.** A
+  file a person later posted in a note or uploaded to the record was
+  read too and became an import of its own (review finding).
+
+---
+
 19.0.1.18.1 — Match products compares article codes exactly.
 
 ### Fixed
