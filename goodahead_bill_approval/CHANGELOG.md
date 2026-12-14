@@ -1,5 +1,10 @@
 # Changelog
 
+## 19.0.1.5.1
+
+- README added (install, configuration, usage, licence); the long manifest description moved
+  there. No functional change.
+
 ## 19.0.1.5.0
 
 - A customer credit note that records a completed, provider-confirmed payment refund (e.g. a card

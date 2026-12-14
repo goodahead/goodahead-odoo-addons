@@ -8,11 +8,10 @@ currency resolvable from the two countries on it, and gated the whole rule on
 `currency_symbol` — a field the MODEL reports, meaning "what the page printed
 beside the amounts, or null". Any non-empty value closes the gate, deliberately.
 
-Measured on a test import: ZZ Freight LLC bill `000000000001` came back
-with `currency_symbol: "USD"`. That page prints no currency marking at all —
-`612.84`, `4,218.00`, `2109.00`, `131.70`, `3,758.86-`, every one of them bare,
-confirmed over both pages with `pdftotext` and by eye in the preview. So the
-model reported a code that is not on the document, the gate closed, and the
+A freight bill shaped like the invented freight fixture in the tests can come
+back with `currency_symbol: "USD"` although the page prints no currency marking —
+every amount on it is a bare two-decimal figure, discounts with a trailing `-`.
+Then the model reports a code that is not on the document, the gate closed, and the
 chatter note that is the entire visibility of the feature was never posted. The
 currency was right and it arrived unmarked, which is the exact silence the
 feature exists to remove.
@@ -113,7 +112,8 @@ _logger = logging.getLogger(__name__)
 # So the bias is TOWARD reporting a marking. Every judgement call below goes
 # that way, with ONE deliberate exception which is argued where it is made: a
 # bare three-letter ISO code must look like money, because the document this
-# whole feature exists for prints `ILS 30572` in a ZZ Freight LLC routing field and
+# whole feature exists for prints `ILS 10000` in a routing field (the invented
+# freight fixture in the tests has that shape) and
 # `ILS` is the Israeli new shekel. A list that matched it would close the gate
 # on the one bill the fix is for, which is not caution — it is the bug again
 # wearing the safe colour.
@@ -181,9 +181,9 @@ _UNAMBIGUOUS_RE = re.compile("[%s]" % re.escape(UNAMBIGUOUS_SYMBOLS))
 _GROUP_SEP = "[ ,.\u00a0'\u2019\u202f\u2009]"
 
 # An amount that is SHAPED like money: a decimal part of exactly two digits,
-# optionally grouped. Every amount on all eight measured invoices has one —
-# `263.17`, `4,218.00`, `3,758.86-`, `-2.30`, `1 234,56`. It is what separates
-# `USD 612.84` from `ILS 30572`.
+# optionally grouped. Invoice amounts nearly always have one —
+# `100.00`, `1,234.00`, `1,234.56-`, `-2.30`, `1 234,56`. It is what separates
+# `USD 400.00` from `ILS 10000`.
 _AMOUNT = (
     r"-?\d{1,3}(?:%(sep)s\d{3})*[.,]\d{2}\b-?|-?\d+[.,]\d{2}\b-?"
     % {"sep": _GROUP_SEP}
@@ -227,9 +227,9 @@ _ROUND_AMOUNT = r"-?\d{1,3}(?:%(sep)s\d{3})+|-?\d+" % {"sep": _GROUP_SEP}
 # whatever their decimals — because `$` is a symbol and the two-decimal rule
 # exists only to disambiguate three-letter WORDS.
 #
-# ⚠️ `(?!\w)` ON THE TRAILING FORM ONLY, and it was added because a real part
-# number failed: `ACSS-4832$B` on the Fabrikam invoice's own catalogue has a
-# digit immediately before a `$`. A trailing `$` ends a token (`1 234,00 $`);
+# ⚠️ `(?!\w)` ON THE TRAILING FORM ONLY, because a part number such as
+# `PN1234$B` in an invoice's catalogue has a digit immediately before a
+# `$`. A trailing `$` ends a token (`1 234,00 $`);
 # one with a letter after it is inside a code. The LEADING form keeps no such
 # guard on purpose — `US$100`, `C$50` and `A$12` are all currency, and a part
 # number of the shape `X$1` is rarer than those are common, so the leading form
@@ -323,18 +323,18 @@ _CODE = "(?:%s)" % "|".join(sorted(ISO_4217_CURRENT))
 # Twenty-six of the 153 current codes are also ordinary English words or common
 # abbreviations in upper case: ALL, TOP, SOS, CUP, BOB, MAD, PAB, TRY, LAK, DOP,
 # SAR, RON, ERN, GEL, ANG, MOP, SLE, ILS … and the last of those is not
-# hypothetical. The ZZ Freight LLC bill this fix exists for prints
+# hypothetical. The invented freight fixture in the tests prints
 #
-#     *ZZF  PZONE03/09/26       ILS 30572
+#     *ZZR  ZONE01       ILS 10000
 #
-# in a routing field. `ILS` is the Israeli new shekel. A rule that matched any
+# in a routing field, the shape real freight bills use. `ILS` is the Israeli new shekel. A rule that matched any
 # bare uppercase triple on the code list would call that a currency marking,
 # close the gate, and leave the bill exactly as broken as it is today — while
 # looking like caution.
 #
 # So a bare code must sit against something that is SHAPED LIKE MONEY (two
 # decimal places), or be introduced by a word that says a currency follows.
-# `ILS 30572` is neither. `USD 612.84`, `Total EUR 1.234,56`, `1,234.56 CAD`
+# `ILS 10000` is neither. `USD 400.00`, `Total EUR 1.234,56`, `1,234.56 CAD`
 # and `CHECKS IN USD:` are all four.
 #
 # 🔴 WHAT THIS GIVES UP, AND THE BOUND IT USED TO CLAIM WAS FALSE.
@@ -352,15 +352,15 @@ _CODE = "(?:%s)" % "|".join(sorted(ISO_4217_CURRENT))
 #
 # TWO THINGS WERE DONE ABOUT IT, and neither of them is "add `rejected_codes`
 # and decline to write". That was the obvious repair and it is measurably
-# wrong: `ILS 30572` and `CAD 500` are the same shape AS THAT RULE READS THEM —
+# wrong: `ILS 10000` and `CAD 500` are the same shape AS THAT RULE READS THEM —
 # a bare code, a gap, an integer — so a rule OF THAT SHAPE, one that declines
-# whenever the carve-out rejected a code, declines on the ZZ Freight LLC bill, which is
-# the one document this whole feature exists for.
+# whenever the carve-out rejected a code, declines on the freight bill shape,
+# which is the one document this whole feature exists for.
 #
 # ⚠️ "ANY RULE" IS WHAT THIS USED TO SAY, AND IT IS FALSE AT BYTE LEVEL
 # (19.0.3.20.0). The two strings do differ in a way a rule can
-# read: `ILS 30572` is a FIVE-digit ungrouped integer, and every other figure
-# on that bill is two-decimal (`612.84`, `4,218.00`, `3,758.86-`, `131.70`),
+# read: `ILS 10000` is a FIVE-digit ungrouped integer, and every other figure
+# on that bill is two-decimal (`400.00`, `1,000.00`, `700.00-`, `50.00`),
 # while `CAD 500` is three digits. A rule of the form "an integer of four or
 # more digits with no grouping separator and no decimal part is not an amount"
 # separates them. Whether that is a GOOD rule is a different question — round
@@ -373,7 +373,7 @@ _CODE = "(?:%s)" % "|".join(sorted(ISO_4217_CURRENT))
 #      `amount(s) due` were added to the announcing words below, so
 #      `Total: CAD 500` IS a marking now. What stays missed is a code with no
 #      announcing word at all and no decimals — `CAD 500` alone on a line.
-#      `ILS 30572` is still missed, which is the point.
+#      `ILS 10000` is still missed, which is the point.
 #   2. The remaining bound is stated as it actually is, below and in the two
 #      other places it appeared.
 #
@@ -393,8 +393,8 @@ _CODE_NEAR_AMOUNT_RE = re.compile(
 # Words that ANNOUNCE A CURRENCY — the phrase itself says a currency code is
 # what comes next, so no amount is required. Kept SHORT and specific: a bare
 # "in" before a triple would match `IN NEW`, `IN USD` and `IN ALL` alike, and
-# two of those are not currencies. The Fabrikam invoice prints
-# `CHECKS IN USD:` with no number on the line and that is a marking by anyone's
+# two of those are not currencies. An invoice that prints
+# `CHECKS IN USD:` with no number on the line is a marking by anyone's
 # reading, which is the whole reason this rule does not ask for one.
 _CODE_AFTER_CURRENCY_WORD_RE = re.compile(
     r"(?:currency|currencies|denominated\s+in|payable\s+in|paid\s+in|billed\s+in"
@@ -435,9 +435,9 @@ _CODE_AFTER_CURRENCY_WORD_RE = re.compile(
 #
 # ⚠️ IT DOES NOT BITE TODAY EITHER WAY, which is why this is a repair of a
 # contradiction rather than of a measured failure. *(measured)* all
-# seven sample PDFs, the transcribed ZZ Freight LLC block and all eight
-# `_EIGHT_REAL_DOCUMENTS` excerpts give identical markings and verdicts under
-# the old rule and the new one. The ZZ Freight LLC bill prints `Total Amount Due 612.84`
+# seven sample PDFs, the freight fixture and all eight
+# `_SAMPLE_DOCUMENTS` excerpts give identical markings and verdicts under
+# the old rule and the new one. The freight fixture prints `Total Amount Due 400.00`
 # — `Amount` is not a code, and `[^\w\n]` cannot cross the newline to the next
 # line's tokens — so the one document this fix is for is untouched.
 _CODE_AFTER_AMOUNT_WORD_RE = re.compile(
@@ -458,9 +458,8 @@ MAX_RECORDED_MARKINGS = 8
 # document prints no currency", which is the dangerous direction with no
 # evidence behind it at all.
 #
-# The smallest text layer across the eight measured sample invoices is about
-# 400 alphanumeric characters (a one-page bill with two lines on it); the next
-# smallest is about 650 and the ZZ Freight LLC bill is roughly 3,000. 120 is
+# A one-page bill with two lines on it carries about 400 alphanumeric
+# characters of text layer, and an ordinary bill a few thousand. 120 is
 # comfortably under the smallest of them and comfortably
 # over a stamp or a page number. Below it the answer is UNKNOWN and the model is
 # asked instead — which is 19.0.3.3.0's behaviour, unchanged.
@@ -829,7 +828,7 @@ def scan_pdf_for_currency(pdf_bytes):
     ``verdict`` is `PRINTED`, `NOTHING_PRINTED` or `UNKNOWN`. ``alnum`` is how
     many alphanumeric characters the content stream gave up — stored since
     19.0.3.19.0 because without it an audit cannot tell a `nothing_printed`
-    read off 121 characters from one read off the ZZ Freight LLC bill's roughly 3,000, and
+    read off 121 characters from one read off a full page's few thousand, and
     `nothing_printed` is the dangerous verdict.
 
     🔴 THE ORDER OF THE TWO QUESTIONS IS THE POINT. Markings first, threshold

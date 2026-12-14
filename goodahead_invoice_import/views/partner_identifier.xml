@@ -76,7 +76,7 @@
                 <!-- ⚠️ `<group>` BARE. `expand=` and `string=` on a search
                      view's group are not in 19.0's RNG and the whole view is
                      refused with `RELAXNG_ERR_INVALIDATTR` plus two cascading
-                     errors that point at the wrong line (measured on the US bench
+                     errors that point at the wrong line (measured on a 19.0
                      bench). Core's own `view_attachment_search` is the shape
                      to copy. -->
                 <group>

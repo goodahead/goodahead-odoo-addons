@@ -6,10 +6,9 @@
 
     The source module did not ship this record, on the grounds that queue_job
     stores the channel as a plain string and auto-creates the node. True, but
-    every other module in THIS tree that enqueues work declares its channel
+    the other Goodahead modules that enqueue work declare their channel
     (`goodahead_claude` -> claude_api, `goodahead_fraud_detection` ->
-    fraud_detection, trackpod -> two, twilio_transport, the three conversion
-    modules), so the record is here to match the convention and, more usefully,
+    fraud_detection), so the record is here to match the convention and, more usefully,
     so the channel shows up in the UI where its capacity can be set.
 
     🔴 It is NOT `root.claude_api`, even though these are Claude calls.

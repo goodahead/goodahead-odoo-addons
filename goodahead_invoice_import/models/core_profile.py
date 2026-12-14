@@ -1,55 +1,28 @@
 # Copyright 2026 Goodahead Oy
 # License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl).
 
-"""Which of Odoo 19.0's two vendor-bill import pipelines is this core running?
+"""Is this core running the vendor-bill import pipeline this module hooks?
 
-🔴 WHY THIS FILE EXISTS. "19.0" is not a version. Two deployments of this module
-are both 19.0 and differ by a pipeline rewrite that landed between 2026-01-17 and
-2026-06-23:
+Odoo 19.0 has two UBL vendor-bill import pipelines:
 
-  * `search_plan`  — odoo/odoo 189df353 (2026-06-23). `account.edi.ubl`
-    declares `_ubl_import_invoice`, which drives an ordered SEARCH PLAN of
-    `res.partner._import_retrieve_customer_from_*` steps.
-  * `legacy`       — odoo/odoo ca1f0aea (2026-01-17), i.e. the 19.0 nightly deb
-    20260118. No search plan at all: BIS 3.0 falls through to
-    `account.edi.common._import_partner` -> `res.partner._retrieve_partner`.
+  * `legacy` — early 19.0 builds (odoo/odoo `ca1f0aea`, January 2026): BIS 3.0
+    goes through `account.edi.common._import_partner` ->
+    `res.partner._retrieve_partner`.
+  * `search_plan` — newer 19.0 builds (odoo/odoo `189df353`, June 2026):
+    `account.edi.ubl._ubl_import_invoice` drives an ordered search plan of
+    `res.partner._import_retrieve_customer_from_*` steps, and products go
+    through a search plan with a vendor-scoped supplierinfo step.
 
-An override of a method a build does not have is a SILENT no-op, not an error.
-So a module that hooks both has to know which one it is on, and has to say so
-when it recognises neither.
+An override of a method a build does not have is a silent no-op, so the module
+must know which pipeline it is on. `hasattr` is useless (this module defines
+some of the probed names itself, and core keeps deprecated methods around), so
+the probe walks the model's MRO for classes outside this module, and each
+profile is identified by the method that calls the hooked steps.
 
-🔴 THE NAIVE PROBE IS WORTHLESS, AND IT IS WORTHLESS TWICE OVER.
-
-    hasattr(env['account.edi.ubl'], '_import_ubl_retrieve_customer_search_plan')
-
-is True on BOTH builds the moment this module is installed, because THIS MODULE
-defines that name. That is the first way a name test lies: we put the name
-there ourselves.
-
-The second way is core's own doing. `res.partner._retrieve_partner` and
-`._retrieve_partner_with_name` exist in BOTH builds with identical signatures.
-On the search-plan core `_retrieve_partner_with_name` carries
-`# DEPRECATED: TO BE REMOVED IN MASTER` and has zero core callers, while on the
-legacy core it is the last step of the live match. So the presence of a method
-says nothing about whether anything CALLS it — and "is it called" is the only
-question that matters here.
-
-Hence two rules, both enforced below:
-
-  1. The probe walks `type(env[model]).__mro__` and asks whether a class
-     OUTSIDE this module defines the name. `core_defines_in_mro` is that walk,
-     and it is a plain function so a test can hand it a synthetic MRO and prove
-     it can return False.
-  2. Each profile is discriminated by its CALLER, not by a method we hook.
-
-WHAT HAPPENS ON AN UNRECOGNISED BUILD: ERROR in the log, `unknown` in
-`ir.config_parameter`, and a `UserError` at first use — never a raise at load.
-`_register_hook` runs on every registry build, so raising there would turn an
-unrecognised nightly into a dead database and a dead worker pool for an
-accounting add-on that may not be used that day. There is deliberately NO
-degraded mode: a silent fallback means duplicate vendors minted from a PDF and
-bank details written off one, which is the highest-severity behaviour in this
-module.
+On an unrecognised build the profile is logged as an error, stored as
+`unknown`, and imports are refused at first use (never at load). There is no
+degraded mode: a silent fallback would create duplicate vendors and record bank
+details read off a PDF.
 """
 
 import logging
@@ -59,16 +32,14 @@ from odoo.exceptions import UserError
 
 _logger = logging.getLogger(__name__)
 
-#: Dotted prefix of this module's own Python package. A class whose
-#: ``__module__`` is this package, or lives under it, is OURS and therefore
-#: proves nothing about core.
+#: Classes from this package are ours and prove nothing about core.
 OUR_MODULE = "odoo.addons.goodahead_invoice_import"
 
-#: 🔴 EVERY PACKAGE OF THE IMPORT PLATFORM IS "OURS" (core/source split). The seams
-#: this probe sees past moved from the AI add-on to this core, and the AI add-on
-#: still extends some of the same models. A class from EITHER package proves
-#: nothing about core; counting the AI add-on's as core would let our own
-#: override mask core's absence — the exact defect this file exists to prevent.
+#: Every package of the import platform is "ours". The seams this probe sees
+#: past moved from the AI add-on to this core, and the AI add-on still extends
+#: some of the same models. A class from either package proves nothing about
+#: core; counting the AI add-on's as core would let our own override mask
+#: core's absence.
 OUR_MODULES = (OUR_MODULE, "odoo.addons.goodahead_invoice_ai_import")
 
 PROFILE_SEARCH_PLAN = "search_plan"
@@ -81,50 +52,16 @@ CORE_PROFILE_PARAM = "goodahead_invoice_ai_import.core_profile"
 #: Core's own global switch for the substitute "Generated by Odoo" PDF.
 SUBSTITUTE_PDF_PARAM = "account_edi_ubl_cii.disable_pdf_in_xml"
 
-#: 🔴 THE BOOKKEEPING ROW, AND A REVIEW FINDING IS WHY IT EXISTS AFTER
-#: `_ai_reassert_substitute_pdf_policy` spent a release arguing against one.
-#:
-#: The re-decision used to key on *"is the key ABSENT"* as a proxy for *"has
-#: anybody decided"*. On a search-plan core the key is NEVER absent:
-#: `account_edi_ubl_cii` ships `data/ir_config_parameter_data.xml` under
-#: `noupdate="1"` with the value `False`, and that addon is a direct `depends`,
-#: so the row exists before any migration of ours runs. *(measured with a
-#: read-only `SELECT` against a migrated test database)* the `ir_config_parameter`
-#: row holds value `False`, owned by that xmlid, `noupdate = t`. So the branch the whole
-#: `migrations/0.0.0` script was written for — a deployment that moved from the
-#: legacy pipeline onto the search-plan one with the backstop absent — could
-#: never fire, and the case the script's own header calls *"the case nothing
-#: repaired"* stayed exactly as unrepaired.
-#:
-#: ⚠️ IT REMEMBERS WHETHER THE BACKSTOP WAS IN FORCE WHEN THIS MODULE LAST
-#: LOOKED — not who wrote it, and the distinction matters because the truthy
-#: branch records `True` for a switch an operator turned on themselves. `False`
-#: from core's data file is a DEFAULT; `False` after the mark says the backstop
-#: WAS on is somebody turning it off, whoever turned it on. The stored value
-#: cannot tell those apart and this row can. It is written only when this module
-#: reads or writes the switch on a core that reads it, so an installation nobody
-#: has upgraded since 19.0.3.17.0 simply has no row and is read as "undecided",
-#: which is the state it is in.
+#: Records whether this module last saw the substitute-PDF backstop in force
+#: ("True") or reset it itself ("cleared"). Core ships the switch as `False`
+#: under `noupdate`, so the value alone cannot tell core's default from an
+#: operator turning it off.
 SUBSTITUTE_PDF_MARK_PARAM = "goodahead_invoice_ai_import.substitute_pdf_backstop"
 
-#: 🔴 THE CAPABILITY MARKER FOR THAT PARAMETER, AND IT IS A THIRD AXIS — NOT
-#: THE PROFILE AND NOT THE DATABASE. See `_ai_core_reads_substitute_pdf_param`
-#: for the whole argument and for what was measured; the short version is that
-#: the profile answers a question about the vendor-MATCHING chain, and asking
-#: the database answers "did some core version once declare this", which is a
-#: different question with a demonstrably different answer.
-#:
-#: ``(model, method, python module that must define it)``. On the search-plan
-#: core the substitute-PDF feature lives in `account.edi.ubl`'s own
-#: `_import_attachments` override, which reads the parameter at its first line
-#: (`account_edi_ubl_cii/models/account_edi_ubl.py:3921-3924` at `189df353`).
-#: On the legacy core that override does not exist at all: the only
-#: `_import_attachments` is `account.edi.common`'s
-#: (`account_edi_ubl_cii/models/account_edi_common.py:493` at `ca1f0aea`), which
-#: extracts embedded `AdditionalDocumentReference` files and renders nothing.
-#: ⚠️ The python module is part of the marker ON PURPOSE: `account.edi.common`'s
-#: class is IN `account.edi.ubl`'s MRO, so a marker without it answers True on
-#: both builds and discriminates nothing.
+#: ``(model, method, python module that must define it)``: on cores with the
+#: substitute-PDF feature, `account.edi.ubl` overrides `_import_attachments`
+#: and reads the parameter there. The module name is required because
+#: `account.edi.common`'s `_import_attachments` is in the MRO on every build.
 SUBSTITUTE_PDF_READER = (
     "account.edi.ubl",
     "_import_attachments",
@@ -134,10 +71,8 @@ SUBSTITUTE_PDF_READER = (
 #: What core's own `str2bool` treats as true.
 _TRUTHY = frozenset({"true", "yes", "t", "y", "on", "1"})
 
-#: The two cores this module has actually been measured against. Stated rather
-#: than enforced: a floor expressed as a revision is unenforceable (``depends``
-#: cannot express it and nothing at install checks it), so the probe below is
-#: the enforcement and this string is the provenance.
+#: The core revisions this module has been verified against (informational;
+#: the probe is the enforcement).
 MEASURED_AGAINST = (
     "search_plan: odoo/odoo 189df3538aa07d22f683008522b9143421f411a2 (2026-06-23); "
     "legacy: odoo/odoo ca1f0aeae03399494a593baa798f11266a9fd113 (2026-01-17), "
@@ -146,42 +81,19 @@ MEASURED_AGAINST = (
 
 #: profile -> ((model, method, must_be_defined_by_core), ...)
 #:
-#: Read the third element as an EXPECTATION, not a wish: ``False`` means core
-#: must NOT define it. Absence markers are what make the two profiles mutually
-#: exclusive, and they are load-bearing — see the note under `legacy`.
+#: ``False`` means core must NOT define the method; absence markers keep the
+#: two profiles mutually exclusive.
 PROFILE_MARKERS = {
     PROFILE_SEARCH_PLAN: (
-        # 🔴 THE DISCRIMINATOR, and it is a CALLER, not one of our seams.
-        # `account_edi_xml_ubl_bis3._import_invoice_ubl_cii` ends
-        # `return self._ubl_import_invoice(...)`, and that method's body is the
-        # ordered list of `_import_ubl_*` steps this module hooks — including
-        # `_import_ubl_retrieve_customer` (which runs the search plan),
-        # `_import_ubl_create_missing_customer` and
-        # `_import_ubl_retrieve_partner_bank`.
-        #
-        # Why it is a sound discriminator rather than a coincidence:
-        #   * This module never defines it, on any build, so our own override
-        #     cannot mask its absence.
-        #   * It does not merely EXIST on the search-plan core; it is the
-        #     function that calls every seam we care about. If it is present,
-        #     our search-plan overrides are reached; if it is absent, they are
-        #     dead code. That is exactly the question being asked.
-        #   * It is absent from the legacy core entirely (0 grep hits across
-        #     its 605 core addons — it read 635 until a review finding finding
-        #     C9; the 0 grep hits were confirmed, the denominator was not),
-        #     so the test separates the two builds rather
-        #     than describing one of them.
+        # The discriminator: the caller of every `_import_ubl_*` step this
+        # module hooks. This module never defines it, and the legacy core lacks
+        # it entirely.
         ("account.edi.ubl", "_ubl_import_invoice", True),
-        # The machinery the plan steps plug into, and the core step our own
-        # steps are inserted immediately above. Confirmatory, not
-        # discriminating: a search-plan core without these would be a build
-        # nobody has reasoned about, so it should fall to `unknown`.
+        # Confirmatory: a search-plan core without these falls to `unknown`.
         ("res.partner", "_import_retrieve_customer", True),
         ("res.partner", "_import_retrieve_customer_from_name", True),
         ("product.product", "_import_retrieve_product_from_supplierinfo", True),
-        # ⚠️ These two WE also define. They are listed because `core_defines_in_mro`
-        # sees past our own class — and a build where core lost them while
-        # keeping `_ubl_import_invoice` is a third pipeline, not ours.
+        # Also defined by this module; the MRO walk ignores our own classes.
         ("account.edi.ubl", "_import_ubl_retrieve_customer_search_plan", True),
         ("account.edi.ubl", "_import_ubl_create_missing_customer", True),
         # The product plan this module narrows, under either of its names (a
@@ -198,22 +110,12 @@ PROFILE_MARKERS = {
         ),
     ),
     PROFILE_LEGACY: (
-        # 🔴 THE DISCRIMINATOR, as an ABSENCE — and it has to be, because the
-        # search-plan core carries every name listed below this line as well.
-        # A legacy profile built only out of "is this name present" would match
-        # on BOTH builds. The absence of the search-plan entry point is the one
-        # fact that is true of exactly one of the two.
+        # The discriminator, as an absence: the search-plan core also has every
+        # method listed below.
         ("account.edi.ubl", "_ubl_import_invoice", False),
-        # The search-plan machinery, also absent. Keeping this as a second
-        # absence marker means a future core that drops `_ubl_import_invoice`
-        # while keeping the plan steps falls to `unknown` rather than being
-        # mis-read as legacy.
+        # Second absence marker, so a partial search-plan core is `unknown`.
         ("res.partner", "_import_retrieve_customer", False),
-        # The live legacy chain, as a caller followed by its callees:
-        # `account_edi_xml_ubl_20._import_fill_invoice` calls `_import_partner`,
-        # which calls `_retrieve_partner`, which ends at
-        # `_retrieve_partner_with_name`. All four exist on the search-plan core
-        # too — which is why they are confirmatory only.
+        # The live legacy chain (confirmatory only).
         ("account.edi.common", "_import_partner", True),
         ("account.edi.common", "_import_lines", True),
         ("account.edi.common", "_import_product", True),
@@ -226,10 +128,7 @@ PROFILE_MARKERS = {
 def _is_ours(klass):
     """True when `klass` was contributed by THIS module.
 
-    ⚠️ The dot matters. A bare ``startswith(OUR_MODULE)`` would also swallow a
-    hypothetical ``goodahead_invoice_ai_import_extra``, i.e. somebody else's
-    module, and under-report core — which fails towards `unknown`, the quiet
-    direction.
+    The trailing dot keeps a similarly named module from matching.
     """
     module = getattr(klass, "__module__", "") or ""
     return any(
@@ -240,21 +139,8 @@ def _is_ours(klass):
 def core_defines_in_mro(mro, method_name, in_module=None):
     """True when a class in `mro` that is NOT ours defines `method_name`.
 
-    Pure, and deliberately so: a test can hand it a synthetic MRO and prove it
-    returns False when only our own class defines the name. Without that proof
-    the whole check is decorative.
-
-    ``in_module`` narrows the answer to a class contributed by ONE python
-    module, by dotted name. It exists because `_inherit` puts a parent model's
-    classes into a child model's MRO: `account.edi.common`'s
-    `_import_attachments` is in `account.edi.ubl`'s MRO on BOTH builds, so
-    "somebody outside this module defines it" is True on both and separates
-    nothing. The question that does separate them is *which file* defines it —
-    see `SUBSTITUTE_PDF_READER`.
-
-    ⚠️ ``in_module`` is matched exactly, not by prefix. A prefix match would let
-    `…models.account_edi_ubl_extra` satisfy a marker written for
-    `…models.account_edi_ubl`, i.e. answer True on a build nobody measured.
+    ``in_module`` restricts the match to classes from exactly that python
+    module, needed when a parent model's class is in the MRO on every build.
     """
     for klass in mro:
         if method_name not in vars(klass):
@@ -281,14 +167,8 @@ def classify_core_profile(probe, markers=None):
     """Return ``(profile, failures)``.
 
     `probe(model_name, method_name) -> bool` answers "does something other than
-    us define this". `failures` maps each profile to the markers it failed, so
-    the ERROR log can name what was expected instead of only that nothing
-    matched.
-
-    `markers` is injectable for one reason: the "exactly one profile" guard is
-    unreachable with the real table (the two profiles disagree on the
-    discriminator by construction), and a guard no test can reach is a guard
-    nobody should trust.
+    us define this". `failures` maps each profile to its unmet markers, for the
+    error log. `markers` is injectable for tests.
     """
     markers = PROFILE_MARKERS if markers is None else markers
     failures = {}
@@ -306,8 +186,7 @@ def classify_core_profile(probe, markers=None):
 
 
 class AccountMove(models.Model):
-    """Carries the probe. `account.move` because `_register_hook` has to live on
-    some model and this is the model the import builds."""
+    """Carries the core-profile probe."""
 
     _inherit = "account.move"
 
@@ -320,19 +199,12 @@ class AccountMove(models.Model):
         """True when a class OUTSIDE this module defines `method_name` on
         `model_name`.
 
-        `type(self.env[model])` is the assembled registry class; its ``__mro__``
-        holds one class per contributing module, each carrying that module's
-        ``__module__``. That is what makes this immune to our own override
-        masking core's absence, which `hasattr` is not.
-
-        ``in_module`` narrows it to one contributing python module — see
-        `core_defines_in_mro`.
+        ``in_module``: see `core_defines_in_mro`.
         """
         try:
             model = self.env[model_name]
         except KeyError:
-            # A model the build does not have at all. Not an error — it is one
-            # of the answers.
+            # A model this build does not have.
             return False
         return core_defines_in_mro(type(model).__mro__, method_name, in_module)
 
@@ -340,8 +212,7 @@ class AccountMove(models.Model):
     def _ai_detect_core_profile(self, probe=None):
         """Ask the live registry which pipeline it is. Returns ``(profile, failures)``.
 
-        `probe` is injectable so the classification can be exercised against
-        fixture cores that this tree cannot otherwise produce.
+        `probe` is injectable for tests.
         """
         return classify_core_profile(probe or self._ai_core_defines)
 
@@ -350,12 +221,9 @@ class AccountMove(models.Model):
     # ------------------------------------------------------------------
 
     def _register_hook(self):
-        """Runs once per registry load, after every model is assembled — which
-        is exactly when the MRO is complete and the answer is knowable.
+        """Detect the profile once the registry is fully assembled.
 
-        Not `post_init_hook`: that runs on install only, so a core upgrade under
-        an already-installed module would never re-ask. Not `post_load`: it runs
-        before the registry exists.
+        Unlike `post_init_hook`, this re-runs after a core upgrade.
         """
         res = super()._register_hook()
         self._ai_record_core_profile()
@@ -363,9 +231,7 @@ class AccountMove(models.Model):
 
     @api.model
     def _ai_record_core_profile(self, probe=None):
-        """Log it and store it. `probe` is injectable so the ERROR-and-store
-        branch can be exercised on a tree that cannot produce an unknown core —
-        otherwise the refusal path would ship having never run once."""
+        """Log and store the detected profile. `probe` is injectable for tests."""
         profile, failures = self._ai_detect_core_profile(probe=probe)
         if profile == PROFILE_UNKNOWN:
             _logger.error(
@@ -379,9 +245,7 @@ class AccountMove(models.Model):
                 ),
             )
         else:
-            # ⚠️ This INFO line matters as much as the ERROR one. A profile that
-            # silently flips after a core upgrade is the next version of this
-            # bug, and one grep-able line is what catches it.
+            # Logged so a profile change after a core upgrade is visible.
             _logger.info("AI invoice import: core profile '%s'.", profile)
 
         self._ai_store_core_profile(profile)
@@ -392,22 +256,9 @@ class AccountMove(models.Model):
         """Write the profile to `ir.config_parameter`, and survive not being
         able to.
 
-        🔴 THIS WRITE IS ALLOWED TO FAIL, WHICH IS WHY NOTHING MAY TREAT THE
-        PARAMETER AS THE ANSWER. `_register_hook` also runs on registry reloads
-        that may hold a readonly cursor; losing a diagnostic is survivable,
-        crashing the registry over one is not. So "the parameter is absent" is a
-        documented state of a PERFECTLY GOOD build — see
-        `_ai_assert_core_profile`, which is where that fact was once ignored.
-
-        🔴 AND IT IS NOW WRAPPED IN A SAVEPOINT, BECAUSE SINCE 19.0.3.17.0 IT
-        IS REACHED FROM INSIDE AN IMPORT'S OWN TRANSACTION (found in review).
-        `_ai_assert_core_profile` repairs the parameter on the way through, and
-        it runs at `_ai_decode_ubl_into_move` and `_process_import`. A bare
-        `except` that swallows a failed statement leaves psycopg2's cursor in
-        `InFailedSqlTransaction`, so the swallowed error would surface as
-        unrelated failures further down the same import — the worst possible
-        shape for a diagnostic that is explicitly allowed to fail. The
-        savepoint makes "losing a diagnostic" cost exactly the diagnostic.
+        `_register_hook` may run with a readonly cursor, so the write may fail;
+        the savepoint keeps a failed write from poisoning the caller's
+        transaction (this is also reached from inside imports).
 
         Returns True when the parameter now holds `profile`.
         """
@@ -435,7 +286,7 @@ class AccountMove(models.Model):
         )
 
     # ------------------------------------------------------------------
-    # 🔴 CORE'S SUBSTITUTE-PDF SWITCH — the dual-core design
+    # Core's substitute-PDF switch
     # ------------------------------------------------------------------
 
     @api.model
@@ -443,39 +294,10 @@ class AccountMove(models.Model):
         """Does the core this database runs actually READ
         `account_edi_ubl_cii.disable_pdf_in_xml`?
 
-        🔴 WHY THIS IS A THIRD AXIS AND NOT THE CORE PROFILE. the dual-core design
-        says to set the parameter "only when `_ai_core_defines` says core reads
-        the parameter" — but `_ai_core_defines` probes METHODS, so as written
-        that instruction is not implementable with the tool it names. The
-        profile is also the wrong axis: it classifies the vendor-MATCHING chain.
-        The two are correlated across the two measured cores and they are not
-        the same question, and the standing rule of this plan is that where the
-        clustering and the chain disagree, the chain wins. A build that kept the
-        search plan and dropped this feature — or gained the feature without the
-        search plan — would be answered wrongly by a profile test and correctly
-        by this one.
-
-        🔴 AND WHY NOT ASK THE DATABASE, WHICH IS THE OBVIOUS PROBE AND IS
-        MEASURABLY WRONG. `env.ref('account_edi_ubl_cii.disable_pdf_in_xml')`
-        and "is there an `ir.config_parameter` row for the key" both answer YES
-        on the legacy bench. *(measured on a legacy-core test copy)*: the xmlid
-        exists, created long before, pointing at a
-        live `ir.config_parameter` row — on a database whose core ships no
-        `account_edi_ubl_cii/data/ir_config_parameter_data.xml` AT ALL and whose
-        `account_edi_ubl.py` does not contain the string `disable_pdf_in_xml`.
-        The row outlived the core that declared it, exactly as `orphan_xmlids`
-        describes. So a database probe answers *"did some core version once
-        declare this"*, and that is not the question. The registry is the
-        authority and the stored record is at best a cache of a former one —
-        the same argument `_ai_assert_core_profile` already makes.
-
-        ⚠️ THE FAILURE DIRECTION IS CHOSEN. A False on a core that does read the
-        parameter costs only the blunt backstop: the precise fix in
-        `ai.invoice.import._finalize_import` still puts the vendor's PDF in the
-        slot before the decoder runs, which is what covers our own imports. A
-        True on a core that does not read it costs a stored row that looks like
-        a decision and is not. So the marker is written to go False when core
-        moves the feature, not True.
+        Probed on the registry rather than via the core profile (a different
+        question) or the database (the xmlid and row can outlive the core that
+        declared them). Errs towards False: that only loses the global backstop,
+        while the attachment-ordering fix in `_finalize_import` still applies.
         """
         model, method, defining_module = SUBSTITUTE_PDF_READER
         return self._ai_core_defines(model, method, in_module=defining_module)
@@ -485,30 +307,10 @@ class AccountMove(models.Model):
         """Set `account_edi_ubl_cii.disable_pdf_in_xml` — but only on a core
         that reads it. Returns the value written, or None when nothing was.
 
-        🔴 ONE BODY, THREE CALLERS, AND THAT IS THE POINT. `post_init_hook`
-        (install), `migrations/19.0.3.1.0` (upgrade) and the tests all go
-        through here, so a gate added to one of them cannot be missing from
-        another. The install/upgrade split is the same one `hooks.py` documents
-        for the identifier seed: a `post_init_hook` never runs on an upgrade and
-        a migration script never runs on an install.
-
-        WHY THIS ONE IS NOT RE-ASSERTED AT EVERY VERSION. Both callers fire once
-        per database — install, or the single crossing of 19.0.3.1.0 — so an
-        administrator who later turns the switch back off keeps it off. A policy
-        re-applied on every upgrade would be this module overruling the person
-        who runs it, on a global switch, forever.
-
-        🔴 BUT "ONCE PER DATABASE" STOPPED BEING SOUND WHEN THE DECISION STOPPED
-        DEPENDING ONLY ON THE ADMINISTRATOR (found in review). Since
-        19.0.3.10.0 it depends on THE CORE, which an Odoo point-upgrade changes
-        without touching this module at all: a deployment installed on the
-        legacy core writes nothing, correctly, and then moves onto the
-        search-plan pipeline with `post_init_hook` and `migrations/19.0.3.1.0`
-        both long spent — so the backstop is absent for ever and nothing
-        anywhere says so. `_ai_reassert_substitute_pdf_policy` below is the
-        re-decision, and it runs from `migrations/0.0.0/`, which Odoo executes
-        on EVERY version change (`odoo/modules/migration.py:197`). It writes
-        only into an ABSENT key, so the argument above survives intact.
+        Shared by `post_init_hook` (install) and an upgrade migration, each of
+        which runs once per database, so an administrator who
+        later turns the switch off keeps it off. Later core changes are handled
+        by `_ai_reassert_substitute_pdf_policy`.
         """
         if not self._ai_core_reads_substitute_pdf_param():
             _logger.info(
@@ -541,96 +343,22 @@ class AccountMove(models.Model):
         """Re-decide the substitute-PDF switch against the core running TODAY.
         Returns what it did, as a short string, for the migration's log.
 
-        🔴 WHY THIS EXISTS: THE DRIFT WAS ANTICIPATED IN ONE DIRECTION ONLY
-        (found in review). `migrations/19.0.3.10.0` repairs a database
-        that gained the parameter on a core that cannot read it. Nothing
-        repaired the mirror image — a database that was correctly left alone on
-        the legacy core and later took a core point-upgrade onto the
-        search-plan pipeline. `post_init_hook` does not run again and
-        `migrations/19.0.3.1.0` does not run again, so the backstop is absent
-        for ever, with the module relying solely on the ordering fix, which its
-        own text says is NOT redundant with the parameter.
+        Runs on every module upgrade (via `migrations/0.0.0`), because a core
+        point-upgrade can change whether the switch is read. On a reading core:
 
-        🔴 IT KEYS ON "NOBODY HAS DECIDED", NOT ON "THE KEY IS ABSENT" (the dual-core design
-        review, finding W2). Absence was chosen as the proxy for "undecided"
-        and it is unreachable: on a search-plan core `account_edi_ubl_cii` ships
-        the row under `noupdate="1"` holding `False`, and that addon is a direct
-        `depends`, so the row exists before `migrations/0.0.0` — which Odoo
-        orders LAST in the post stage — ever runs. *(measured with a
-        read-only `SELECT` against a migrated test database)* `False`, owned by
-        that xmlid, `noupdate = t`. So the script ran, reported "left alone",
-        and the case its own header calls *"the case nothing repaired"* stayed
-        unrepaired on every upgrade. Worse, the state was reachable
-        only by DELETING core's record, which is what the test that pinned it
-        did.
+        * no row, or a falsy row that is core's xmlid-owned default with no mark
+          of ours: set to True;
+        * a falsy row after our mark says the backstop was on (someone turned it
+          off), or an unowned falsy row: left alone.
 
-        🔴 THE SEAM IS NOW "HAS THIS MODULE EVER PUT THE BACKSTOP IN FORCE",
-        AND THREE STATES ARE DISTINGUISHED WHERE THE VALUE ALONE DISTINGUISHES
-        ONE:
+        On a non-reading core it delegates to
+        `_ai_clear_stray_substitute_pdf_param`.
 
-        * **nothing** — no row at all. The legacy core's state; still restored.
-        * **core's own default** — a falsy row OWNED BY AN XMLID and no mark of
-          ours. A shipped default is not a decision, and
-          `_ai_apply_substitute_pdf_policy` already overrules it at install
-          without anybody calling that an overrule. Restored.
-        * **somebody's decision** — a falsy row where
-          `SUBSTITUTE_PDF_MARK_PARAM` records that the backstop WAS in force
-          when this module last looked, i.e. somebody turned it off after us;
-          or a falsy row owned by NO xmlid. Left alone, for ever. That is the
-          argument `_ai_apply_substitute_pdf_policy` makes and this method
-          still must not quietly undo.
-
-        🔴 ⚠️ AND THE PROTECTION THAT ACTUALLY FIRES IS THE MARK, NOT THE
-        OWNERSHIP TEST — WHICH IS W2'S OWN SHAPE, CAUGHT IN THE FIX FOR W2.
-        On a search-plan core `account_edi_ubl_cii` ALWAYS ships the row, so
-        Settings ▸ Technical ▸ System Parameters EDITS core's xmlid-owned row
-        and never creates an unowned one; on the legacy core the ownership test
-        is not reached at all, because a non-reading core diverts to
-        `_ai_clear_stray_substitute_pdf_param` on the line above. **So the
-        unowned-falsy branch cannot fire on either MEASURED core.** It is kept
-        because it is the correct test on a reading core that ships no data
-        file, and because `_ai_clear_stray_substitute_pdf_param` UNLINKS the
-        unowned row and only RESETS the owned one, so an unowned falsy row has
-        exactly one author — but it is not what protects an operator here, and
-        the paragraph that said it was has been corrected rather than kept.
-
-        🔴 ⚠️ THE RESIDUAL THAT FOLLOWS, STATED AS A NUMBER: **at most ONE
-        overwrite per database.** An operator who sets the switch to `False`
-        BEFORE this module has ever written it leaves a state byte-identical to
-        core's shipped default, and the first re-decision overwrites it. That
-        is exactly what `post_init_hook` already does at install — the policy
-        writes `True` unconditionally there — so it is the same promise the
-        module has always made, not a new one. From that write onwards the mark
-        exists and every later `False` is honoured for ever.
-
-        ⚠️ AND THE RESIDUAL IS NOW CLOSED, which is the second thing the mark
-        buys. A database whose row was reset to `False` by
-        `migrations/19.0.3.10.0` and which then moves onto a READING core used
-        to keep core's substitute PDF on for ever, because our own `False` was
-        indistinguishable from an operator's. That row is xmlid-owned and our
-        mark says `cleared`, so it is restored.
-
-        The other direction delegates to
-        `_ai_clear_stray_substitute_pdf_param`, which already has the narrow
-        rule for it: only a truthy value, only on a core that cannot read the
-        key, and reset-not-unlink where an xmlid owns the record.
-
-        ⚠️ AND WHAT IT STILL CANNOT SEE — TWO THINGS, BOTH NAMED RATHER THAN
-        LEFT TO BE REDISCOVERED.
-
-        1. `migrations/0.0.0/` runs on a version CHANGE of this module. A core
-           upgraded under a module that is never upgraded afterwards is not
-           re-decided by anything, so `CHANGELOG.md` and the cutover notes say
-           to run this method by hand after a core migration. Silence was the
-           one option the rest of this module would not accept.
-        2. 🆕 **A re-install or forced update of `account_edi_ubl_cii` itself.**
-           Its `noupdate="1"` record is re-applied, which resets the value to
-           `False` while our mark still reads `True` — so the next re-decision
-           reads "somebody turned it off after us", leaves it, and the backstop
-           is off permanently, blamed on an operator who did nothing. It is the
-           one state the mark cannot see. Clearing
-           `goodahead_invoice_ai_import.substitute_pdf_backstop` and calling
-           this method is the repair.
+        Limitations: a core upgrade without a module upgrade is not re-decided
+        (call this method by hand), and re-installing `account_edi_ubl_cii`
+        resets the row while our mark stays, which reads as an operator's
+        decision; clear `goodahead_invoice_ai_import.substitute_pdf_backstop` and
+        call this method to repair.
         """
         if not self._ai_core_reads_substitute_pdf_param():
             return self._ai_clear_stray_substitute_pdf_param()
@@ -660,19 +388,12 @@ class AccountMove(models.Model):
     def _ai_substitute_pdf_is_undecided(self, record):
         """Has anybody actually DECIDED this switch, or is the falsy row just a
         default nobody has touched? See `SUBSTITUTE_PDF_MARK_PARAM`.
-
-        Separated from the re-decision so the rule is one expression with a test
-        on it, rather than two conditions inside a longer method that a later
-        edit can collapse back into "is there a row".
         """
         params = self.env["ir.config_parameter"].sudo()
         mark = (params.get_param(SUBSTITUTE_PDF_MARK_PARAM, default="") or "").strip()
         if mark == "True":
-            # We set the backstop, and the switch is falsy now. Somebody turned
-            # it off after us, and that is the one thing this module never
-            # undoes. ⚠️ `cleared` is NOT this case: that is our own reset on a
-            # core that could not read the key, so the row is back at core's
-            # default and the question falls through to ownership.
+            # Someone turned it off after we set it. (`cleared` is our own
+            # reset and falls through to the ownership test.)
             return False
         owned = (
             self.env["ir.model.data"]
@@ -691,29 +412,12 @@ class AccountMove(models.Model):
     def _ai_clear_stray_substitute_pdf_param(self):
         """Undo a `True` this module wrote on a core that cannot read it.
 
-        🔴 THIS IS A REPAIR, NOT HOUSEKEEPING, AND IT HAD TO BE MEASURED RATHER
-        THAN REASONED ABOUT. *(measured on a legacy-core test copy)*
-        upgrading this module from an earlier fork at
-        19.0.1.1.3 ran `migrations/19.0.3.1.0` and left
-        `account_edi_ubl_cii.disable_pdf_in_xml = True` on a core that contains
-        no such string. A stored parameter that reads like a decision and
-        changes nothing is worse than no parameter: the next person to debug a
-        missing substitute PDF reads it and stops looking.
-
-        TWO THINGS IT WILL NOT DO, both narrow on purpose:
-
-        * it never touches a core that DOES read the key — there the value is a
-          real choice, including an administrator's `False`;
-        * it never clears a falsy value. Only a truthy one can have come from
-          `_ai_apply_substitute_pdf_policy`, so this undoes our own write and
-          nobody else's.
-
-        ⚠️ WHEN AN XMLID OWNS THE RECORD IT IS RESET, NOT DELETED. On the legacy
-        bench the row is owned by `account_edi_ubl_cii.disable_pdf_in_xml`,
-        left behind by a newer core. Unlinking it would leave `ir_model_data`
-        pointing at nothing, which is the shape E30 cost a whole cutover `-u`.
-        Writing core's own shipped default back is the same end state without
-        the dangling row.
+        Earlier versions of this module could write the parameter on cores
+        that do not read it, leaving a row that looks like a decision but does
+        nothing. Only a truthy
+        value is cleared, and only on a non-reading core. An xmlid-owned record
+        is reset to core's default rather than deleted, to avoid a dangling
+        `ir_model_data` row.
 
         Returns what it did, as a short string, for the migration's log.
         """
@@ -723,11 +427,7 @@ class AccountMove(models.Model):
         record = params.search([("key", "=", SUBSTITUTE_PDF_PARAM)])
         if not record:
             return "no row"
-        # ⚠️ Spelled out rather than `odoo.tools.str2bool`: that helper has moved
-        # between `odoo.tools` and `odoo.tools.misc` across versions, and a
-        # module that claims two cores must not import a moving target to decide
-        # whether to undo its own write. The accepted spellings are core's own
-        # (`str2bool` treats "true"/"yes"/"t"/"y"/"on"/"1" as true).
+        # Not `str2bool`: its import path differs across versions.
         if (record.value or "").strip().lower() not in _TRUTHY:
             return "row is %r, not ours to clear" % (record.value,)
         owned = (
@@ -741,11 +441,7 @@ class AccountMove(models.Model):
                 limit=1,
             )
         )
-        # 🔴 RECORD THAT WE WERE THE ONE WHO PUT IT BACK (found in review). The
-        # mark is what lets the re-decision tell our own reset apart from an
-        # operator's `False` when this database later moves onto a core that
-        # DOES read the key — the residual `_ai_reassert_substitute_pdf_policy`
-        # used to name as unclosable.
+        # Lets a later re-decision tell our reset from an operator's `False`.
         params.set_param(SUBSTITUTE_PDF_MARK_PARAM, "cleared")
         if owned:
             record.value = "False"
@@ -758,52 +454,12 @@ class AccountMove(models.Model):
 
     @api.model
     def _ai_assert_core_profile(self):
-        """Refuse to import on a core this module has not been measured against.
+        """Refuse to import on a core this module does not recognise.
 
-        Called at first use, never at load. The failure is attributable here and
-        nowhere else: there is a human present, a record to write the error on,
-        and a bill that has not yet been created.
-
-        🔴 THE REGISTRY IS THE AUTHORITY; THE PARAMETER IS A CACHE OF ITS
-        ANSWER (a review finding — and it is the standing pattern in its
-        purest form). This method used to read the stored parameter, recompute
-        the live profile, and then THROW THE LIVE ANSWER AWAY and raise
-        regardless. Since `_ai_store_core_profile`'s write is documented as
-        allowed to fail, "no parameter" is a state of a build that is perfectly
-        good — and on it every `_process_import` and every
-        `_ai_decode_ubl_into_move` was refused, with a `detail` that named the
-        unmet expectations of the OTHER profile, i.e. two facts that are CORRECT
-        about this core, as the reason for refusing it. It also skipped every
-        profile-gated test on both benches, so the suite reported clean while
-        100 % of imports were refused.
-
-        It now refuses on the LIVE answer and on nothing else, and repairs the
-        parameter on the way through so support reads the same thing the code
-        acted on.
-
-        🔴 AND THAT SENTENCE WAS TRUE OF REFUSING AND FALSE OF ACCEPTING (the dual-core design
-        review, finding W4). Three lines used to stand here:
-
-            recorded = self._ai_core_profile()
-            if recorded in (PROFILE_SEARCH_PLAN, PROFILE_LEGACY):
-                return recorded
-
-        — the cache deciding, in a method whose own heading says it must not,
-        and the live probe never asked. The module's own text establishes the
-        premise that makes it reachable: `_ai_store_core_profile:335-343` says
-        the write is ALLOWED TO FAIL. So a deployment takes an Odoo
-        point-upgrade to a build the probe does not recognise, `_register_hook`
-        classifies it `unknown` and cannot store that on a worker holding a
-        read-only cursor, the parameter keeps yesterday's answer, and both call
-        sites accept it. The import then runs on an unmeasured core where the
-        vendor hooks are silent no-ops and core mints a vendor from a PDF —
-        which the header of this file says there is *"deliberately NO degraded
-        mode"* for. Low probability, highest consequence in the module.
-
-        ⚠️ THE COST IS ONE MRO WALK PER IMPORT, not per line: `core_defines_in_mro`
-        reads `type(model).__mro__` and `vars(klass)`, with no query and no I/O,
-        over at most eight markers. The parameter stays, for the support dump it
-        was added for, and is repaired here rather than read here.
+        Called at first use, never at load. Decides on the live registry probe,
+        never on the stored parameter (whose write may fail and may be stale);
+        the parameter is refreshed on the way through. The probe is a cheap MRO
+        walk with no queries.
         """
         profile, failures = self._ai_detect_core_profile()
         if profile in (PROFILE_SEARCH_PLAN, PROFILE_LEGACY):

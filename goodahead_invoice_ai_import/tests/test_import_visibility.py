@@ -1,14 +1,10 @@
 # Copyright 2026 Goodahead Oy
 # License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl).
-
 """Who is told about AI imports: the failed-imports bubble and the menus.
 
-🔴 Bookkeeper (`group_account_user`) or accounting Administrator
-(`group_account_manager`) — not plain Invoicing. On a deployment where
-Invoicing is what lets people raise proformas and customer invoices, 19.0.3.x
-put a red vendor-bill error bubble in front of every one of them.
-Access rights are NOT narrowed: an Invoicing user may still open a bill and the
-import behind it.
+Only Bookkeeper (`group_account_user`) or accounting Administrator
+(`group_account_manager`) users are told, not plain Invoicing users. Access
+rights are not narrowed: an Invoicing user may still open the import records.
 """
 
 from odoo.tests import TransactionCase, new_test_user, tagged
@@ -46,8 +42,7 @@ class TestImportVisibility(TransactionCase):
         self.assertTrue(self.AiImport._ai_user_works_imports(self.bookkeeper))
 
     def test_administrator_is_told_without_bookkeeper(self):
-        """In 19.0 core Administrator does not imply Bookkeeper; checking only
-        the latter is what once hid the bubble from the people who work bills."""
+        """In core, the accounting Administrator group does not imply Bookkeeper."""
         self.assertTrue(self.AiImport._ai_user_works_imports(self.administrator))
 
     def test_invoicing_user_can_still_read_imports(self):

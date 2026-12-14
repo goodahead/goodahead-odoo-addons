@@ -56,7 +56,7 @@ GOOD = {
     "issue_date": "2026-03-04",
     "currency": "USD",
     "seller": {"name": "ZZ Restaurant Supply LLC", "country_code": "US"},
-    "buyer": {"name": "Alpha LLC", "country_code": "US"},
+    "buyer": {"name": "ZZ Buyer LLC", "country_code": "US"},
     "lines": [
         {
             "name": "Commercial mixer, 20qt",

@@ -4,6 +4,13 @@ Newest first.
 
 ---
 
+19.0.1.0.2 — release clean-up: no functional change.
+
+- The payment-slip layout comment use invented examples only.
+  Upgrade: `-u goodahead_finnish_invoice`.
+
+---
+
 19.0.1.0.1 — release clean-up: no functional change.
 
 - README: Install and Usage sections.

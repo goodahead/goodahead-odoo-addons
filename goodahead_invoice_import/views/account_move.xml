@@ -100,10 +100,10 @@
                      `invisible="partner_id or not ai_vendor_candidate_ids"`
                      hides it exactly when the candidate list is EMPTY — so the
                      one bill shape that most needs an explanation rendered a
-                     blank area beside the Vendor field. On a database with
-                     only a handful of vendors, where every unmatched bill
-                     comes from a new carrier, the candidate list is
-                     legitimately empty on every one.
+                     blank area beside the Vendor field. On a database where
+                     every unmatched bill comes from a carrier that nobody
+                     has as a contact, the candidate list is legitimately
+                     empty on every one.
                      The chatter said all of this; the form said nothing.
 
                      Two wordings, because the two cases ask for different
@@ -423,6 +423,28 @@
                             class="btn-link p-0 ms-1"
                             help="Look the lines' article codes up in this vendor's price list (Purchase tab of the product). Prices, quantities and taxes stay as on the invoice."/>
                 </div>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- The bill opens the import that made it. `groups=` on the button AND the field: the field is restricted,
+         so a person outside accounting must never get either in the arch. -->
+    <record id="view_move_form_goodahead_import_button" model="ir.ui.view">
+        <field name="name">account.move.form.goodahead.import.button</field>
+        <field name="model">account.move</field>
+        <field name="inherit_id" ref="account.view_move_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <field name="goodahead_import_id" invisible="1"
+                       groups="account.group_account_invoice"/>
+                <button name="action_open_goodahead_import" type="object"
+                        class="oe_stat_button" icon="fa-envelope-o"
+                        groups="account.group_account_invoice"
+                        invisible="not goodahead_import_id">
+                    <div class="o_stat_info">
+                        <span class="o_stat_text">Import</span>
+                    </div>
+                </button>
             </xpath>
         </field>
     </record>

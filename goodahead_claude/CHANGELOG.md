@@ -4,6 +4,13 @@ Newest first.
 
 ---
 
+19.0.1.4.4 — release clean-up: no functional change.
+
+- Comments, docstrings and test fixtures use invented examples only.
+  Upgrade: `-u goodahead_claude`.
+
+---
+
 19.0.1.4.3 — security fixes.
 
 ### Security
@@ -23,8 +30,8 @@ Newest first.
 
 19.0.1.4.2 — release clean-up: invented test data, no functional change.
 
-- Comments, docstrings and tests no longer carry data from real documents
-  or databases; test documents are invented, same shapes.
+- Comments, docstrings and tests use invented data only; test documents
+  keep the same shapes.
   Upgrade: `-u goodahead_claude`.
 
 ---

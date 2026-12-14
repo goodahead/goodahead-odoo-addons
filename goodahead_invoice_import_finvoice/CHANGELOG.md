@@ -3,7 +3,15 @@
 Newest first. Test counts are the full gate of the add-ons installed at that
 version.
 
-**Release gate (19.0):** 2,020 tests, 0 failed.
+**Release gate (19.0):** 2,127 tests, 0 failed.
+
+---
+
+19.0.1.6.5 — a test for the email of an import.
+
+- Test: a Finvoice file that came by email shows that email on its
+  import (`goodahead_invoice_import` 19.0.1.19.0). No code change.
+  Upgrade: `-u goodahead_invoice_import_finvoice`.
 
 ---
 
@@ -32,8 +40,8 @@ version.
 
 19.0.1.6.2 — release clean-up: invented test data, no functional change.
 
-- Comments, docstrings and tests no longer carry data from real documents
-  or databases; test documents are invented, same shapes.
+- Comments, docstrings and tests use invented data only; test documents
+  keep the same shapes.
   Upgrade: `-u goodahead_invoice_import_finvoice`.
 
 ---

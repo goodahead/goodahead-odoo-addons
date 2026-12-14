@@ -10,7 +10,7 @@
     "bill is saved. Moving a company over from an earlier APIX connector is "
     "the separate add-on goodahead_invoice_import_apix_migration. "
     "See README.md.",
-    "version": "19.0.1.10.6",
+    "version": "19.0.1.10.7",
     "license": "LGPL-3",
     "author": "Goodahead Oy",
     "website": "https://www.goodahead.com/",
@@ -21,7 +21,7 @@
         "goodahead_invoice_import_finvoice",
         "queue_job",
     ],
-    # docs/reference/ holds the APIX and Finvoice source-of-truth documents;
+    # docs/reference/ lists the APIX and Finvoice source-of-truth documents;
     # it is documentation, not data.
     # The company rule on the import record lives in the core since this
     # add-on's 19.0.1.0.1; upgrading removes the old copy.
