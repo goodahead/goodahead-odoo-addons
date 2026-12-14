@@ -1,5 +1,10 @@
 # Changelog
 
+## 18.0.1.5.1
+
+- README added (install, configuration, usage, licence); the long manifest description moved
+  there. No functional change.
+
 ## 18.0.1.5.0
 
 - Backport to Odoo 18.0, with the same features as 19.0.1.5.0.

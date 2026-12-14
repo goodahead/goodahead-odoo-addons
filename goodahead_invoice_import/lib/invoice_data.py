@@ -70,8 +70,8 @@ def nothing_was_printed(data):
     🔴 THE TEXT LAYER WINS, AND IT WINS IN BOTH DIRECTIONS (19.0.3.18.0).
 
     Until then the only source was `currency_symbol`, which the MODEL reports.
-    On ZZ Freight LLC bill `000000000001`, measured on a test import, that
-    came back `"USD"` for a page which prints no currency marking anywhere —
+    On a freight bill shaped like the invented freight fixture in the tests,
+    that came back `"USD"` for a page which prints no currency marking anywhere —
     so the gate closed, nothing was inferred and nothing was said, on the one
     document the whole feature was written for. An earlier run on the
     same bytes returned `null`. A rule about money was hinged on a single
@@ -144,7 +144,7 @@ def currency_marking_verdict(pdf_bytes, data):
         "markings": scan["markings"],
         # 🔴 HOW MUCH TEXT THE ANSWER WAS READ OFF (19.0.3.19.0). Without it a
         # `nothing_printed` taken from a 121-character page and one taken from
-        # the ZZ Freight LLC bill's roughly 3,000 are indistinguishable in the stored record —
+        # a full page's few thousand are indistinguishable in the stored record —
         # and `nothing_printed` is the dangerous verdict, the one that opens
         # the gate. It is the number `MIN_TEXT_LAYER_ALNUM` is compared
         # against, counted over the content stream alone.
@@ -322,9 +322,9 @@ class InvoiceDataValidator:
         🔴 THE WHOLE RULE IS THE DIFFERENCE BETWEEN TWO SILENCES, and getting
         it wrong is worse than the failure it replaces.
 
-        * "The page printed nothing" — ZZ Freight LLC bill: amounts
-          `612.84`, `4,218.00`, `2109.00`, `131.70`, no `$`, no ISO code, no
-          IBAN, no ABA routing number, shipper and bill-to both US addresses.
+        * "The page printed nothing" — a freight bill like the invented freight
+          fixture in the tests: bare two-decimal amounts, no `$`, no ISO code,
+          no IBAN, no ABA routing number, shipper and bill-to both US addresses.
           Nobody prints a symbol on a domestic bill. That is EVIDENCE, and the
           import used to fail on it and need the stored JSON hand-edited.
         * "The page printed something I could not place" — a `¥` from Shanghai
@@ -360,9 +360,9 @@ class InvoiceDataValidator:
 
         🔴 THIS IS A BACKSTOP, NOT THE PATH A REAL DOCUMENT TAKES, and the
         first version of it got that backwards. The prompt's CURRENCY step 4
-        asks the MODEL to do the same inference, and on the one test import
-        this feature was written for (bill 000000000001) the model
-        did it: `currency` came back already "USD" with `currency_symbol`
+        asks the MODEL to do the same inference, and on a bill like the sample
+        freight bill the model
+        does it: `currency` came back already "USD" with `currency_symbol`
         null. The code here then read a usable `currency` and returned at once,
         under a comment reading *"steps 1-3 settled it"* — which was simply
         FALSE. With step 4 in the prompt, a usable `currency` can equally mean

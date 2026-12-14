@@ -87,7 +87,7 @@ class GoodaheadVendorCandidate(models.Model):
         """
         self.ensure_one()
         # Under the policy the bill's import used: learning from a strict
-        # bill never writes a bank account (AC-06, AC-07).
+        # bill never writes a bank account.
         move = self.move_id._ai_with_import_policy()
         move.partner_id = self.partner_id
 

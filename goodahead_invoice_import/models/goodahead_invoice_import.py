@@ -22,6 +22,7 @@ from odoo.addons.queue_job.exception import RetryableJobError
 from odoo.addons.goodahead_einvoice_base.lib.finvoice import rows as finvoice_rows
 from odoo.addons.goodahead_einvoice_base.models.account_move import BUYER_REFERENCE_MAX
 
+from ..adapters import mail_context
 from ..lib import import_record as lifecycle
 from ..lib.import_source import (
     DEFAULT_POLICY,
@@ -92,6 +93,11 @@ def _summary_text(value):
     if value is None or value is False or isinstance(value, (dict, list)):
         return False
     return str(value).strip() or False
+
+
+# The sibling note names this many of the email's other imports, then
+# counts the rest.
+SIBLING_LINKS_SHOWN = 20
 
 
 class GoodaheadInvoiceImport(models.Model):
@@ -229,8 +235,23 @@ class GoodaheadInvoiceImport(models.Model):
         "you can see what was parsed, fix it (e.g. add a missing date) and "
         "re-import without calling the AI again. Editable while failed.",
     )
-    move_id = fields.Many2one("account.move", string="Vendor Bill", readonly=True)
+    # Indexed: the bill's import button looks its record up by it, on every
+    # bill an accountant opens.
+    move_id = fields.Many2one(
+        "account.move", string="Vendor Bill", readonly=True, index=True
+    )
     error_message = fields.Text(readonly=True)
+    # The email this document came in: its message id, on every document
+    # record one intake created and never on a refused record. Only so the
+    # gateway's post of that email on the first record can be told apart and
+    # trimmed to this record's own files. Indexed: the gateway's post looks
+    # the email's other records up by it.
+    source_email_ref = fields.Char(readonly=True, copy=False, index=True)
+    # The bill that already got this record's email as a note: "once per
+    # bill" whatever retries or rebuilds happen.
+    source_email_move_id = fields.Many2one(
+        "account.move", readonly=True, copy=False, ondelete="set null"
+    )
 
     # 🔴 THE INBOX COLUMNS, STORED SO THE LIST CAN SORT,
     # FILTER AND GROUP ON THEM. Derived from `extraction_data`, the one copy
@@ -250,8 +271,8 @@ class GoodaheadInvoiceImport(models.Model):
         store=True,
         readonly=True,
     )
-    # finvoice content AC-21: the buyer's order number and the buyer reference
-    # the vendor sent, written on import (never back-filled).
+    # The buyer's order number and the buyer reference the vendor sent,
+    # written on import (never back-filled).
     einvoice_order_reference = fields.Char(string="Order number", readonly=True, copy=False)
     einvoice_buyer_reference = fields.Char(string="Buyer reference", readonly=True,
                                            copy=False)
@@ -354,8 +375,8 @@ class GoodaheadInvoiceImport(models.Model):
         The identity key keeps one queued import per record: queue_job
         returns the job already queued under it instead of a second one, and
         that job is the one linked. Written in the caller's transaction, at
-        enqueue time — never from inside the job (ADR-0008: no write from a
-        second cursor to a row the job transaction also writes)."""
+        enqueue time — never from inside the job (no write from a second
+        cursor to a row the job transaction also writes)."""
         self.ensure_one()
         # The job runs in the record's company, whatever company the user who
         # queued it had active (queue_job keeps `allowed_company_ids`).
@@ -510,7 +531,7 @@ class GoodaheadInvoiceImport(models.Model):
 
     def action_retry(self):
         """Manual retry button — re-run the import of a failed record, or of a
-        waiting one that has no job (a record reopened after a close, AC-11c).
+        waiting one that has no job (a record reopened after a close).
 
         Refused while the record's job is queued or running (it shows
         processing): a second job would double-bill Claude.
@@ -572,7 +593,7 @@ class GoodaheadInvoiceImport(models.Model):
         attachments = self._mail_own_attachments()
         # A refused mail with files keeps them twice: the copies
         # `_mail_refuse` stores and the chatter message's. One document is
-        # read once (review finding); two different files stay two, and so
+        # read once; two different files stay two, and so
         # do the same bytes under two names (a Finvoice pairs its image by
         # the file name).
         files = []
@@ -584,7 +605,7 @@ class GoodaheadInvoiceImport(models.Model):
                 continue
             seen.add(key)
             files.append((attachment.name, content, attachment.mimetype))
-        routes, _unaccepted = self._mail_route_files(files)
+        routes, unaccepted = self._mail_route_files(files)
         if not routes:
             raise UserError(
                 _(
@@ -592,14 +613,25 @@ class GoodaheadInvoiceImport(models.Model):
                     files=", ".join(name for name, _c, _m in files) or _("no files"),
                 )
             )
-        # What the alias preset on the refused record goes on (review finding):
-        # a bill must not fall back to the company's first purchase journal.
+        # What the alias preset on the refused record goes on: a bill must not fall back to the company's first purchase journal.
         values = {"source_email": self.source_email or ""}
         if self.journal_id:
             values["journal_id"] = self.journal_id.id
         if self.upload_move_type:
             values["upload_move_type"] = self.upload_move_type
+        email = self._mail_source_message()
         msg_dict = {"subject": self.name, "email_from": self.source_email or ""}
+        if email:
+            msg_dict.update(
+                {
+                    "subject": email.subject or self.name,
+                    "email_from": email.email_from or self.source_email or "",
+                    "author_id": email.author_id.id,
+                    "date": fields.Datetime.to_string(email.date),
+                    "body": email.body,
+                    "message_id": email.message_id,
+                }
+            )
         records = self.browse()
         for source_key, route in routes.items():
             records |= self._source_receive_mail(
@@ -610,6 +642,21 @@ class GoodaheadInvoiceImport(models.Model):
                 dict(values),
                 msg_dict,
             )
+        # The email goes with them, as if it had arrived now: the files no
+        # import reads stay openable on the first one.
+        first = records[:1]
+        for name, content, mimetype in unaccepted:
+            self.env["ir.attachment"].create(
+                {
+                    "name": name,
+                    "raw": content,
+                    "mimetype": mimetype or "application/octet-stream",
+                    "res_model": self._name,
+                    "res_id": first.id,
+                }
+            )
+        self._mail_share_the_email(records, msg_dict, copy_first=True)
+        self._mail_name_unaccepted(first, unaccepted)
         self.action_close_without_bill(
             _("Read again from its email: %s", ", ".join(records.mapped("display_name")))
         )
@@ -625,8 +672,42 @@ class GoodaheadInvoiceImport(models.Model):
             "name": _("Imports from the email"),
         }
 
+    def _mail_source_message(self):
+        """The incoming email this record came from: its first message of
+        type email, or an empty recordset."""
+        self.ensure_one()
+        return self.message_ids.filtered(lambda m: m.message_type == "email").sorted("id")[:1]
+
+    def _import_log_source_email(self, move):
+        """The email this record came in, as an internal note on its bill:
+        once per bill, logged (nobody is notified, nobody becomes a follower),
+        its text capped on the bill while the record keeps all of it. Nothing
+        without an email."""
+        self.ensure_one()
+        if self.source_email_move_id == move:
+            return
+        email = self._mail_source_message()
+        if not email:
+            return
+        sender = email.email_from or email.author_id.display_name or ""
+        move._message_log(
+            body=Markup("<p>%s</p>%s")
+            % (
+                _("The email this bill came in, as received by import %s:", self.display_name),
+                mail_context.email_display(
+                    self.env,
+                    sender,
+                    email.subject,
+                    "%s UTC" % fields.Datetime.to_string(email.date),
+                    email.body,
+                    limit=mail_context.BILL_TEXT_LIMIT,
+                ),
+            )
+        )
+        self.source_email_move_id = move
+
     def _mail_own_attachments(self):
-        """The files of the email this record came from (AC-20b): those of
+        """The files of the email this record came from: those of
         its incoming email message, and the copies the intake stored with the
         record when it was created (`_mail_refuse`), in that same
         transaction. A file a person added later, in a note or uploaded, is
@@ -992,8 +1073,8 @@ class GoodaheadInvoiceImport(models.Model):
         # the extraction would be billed and then produce a duplicate vendor.
         # Inert on both measured builds; see models/core_profile.py.
         #
-        # 🔴 AND THE REFUSAL IS RECORDED ON THE RECORD, NOT ONLY RAISED (the dual-core design
-        # review, finding F3). It used to raise straight out of here with
+        # 🔴 AND THE REFUSAL IS RECORDED ON THE RECORD, NOT ONLY RAISED.
+        # It used to raise straight out of here with
         # nothing around it, so queue_job rolled the transaction back and left
         # the import in `draft` with an empty `error_message`: a person opening
         # it saw a draft with no reason, and `action_retry` — which requires
@@ -1140,7 +1221,7 @@ class GoodaheadInvoiceImport(models.Model):
     def _import_decode_context(self):
         """Context for decoding this record's bill. A structured reader's
         lines read their units through the shared unit codes
-        (``uom.uom._einvoice_unit_for_code``, send ADR-0013, AC-51); an AI
+        (``uom.uom._einvoice_unit_for_code``); an AI
         reading keeps the ERP's own unit lookup."""
         spec = self._import_reader_spec()
         if spec and spec.structured:
@@ -1215,17 +1296,159 @@ class GoodaheadInvoiceImport(models.Model):
             return self._mail_refuse(msg_dict, company, values, files)
 
         first = records[:1]
+        self._mail_share_the_email(records, msg_dict)
         self._mail_post_company_note(first, alias_named_company)
-        if unaccepted:
-            first.message_post(
-                body=Markup("<p>%s</p>")
-                % _(
-                    "This email also carried files that no installed import "
-                    "reads; they were not imported: %s",
-                    ", ".join(name for name, _content, _mimetype in unaccepted),
-                )
-            )
+        self._mail_name_unaccepted(first, unaccepted)
         return first
+
+    @api.model
+    def _mail_name_unaccepted(self, record, unaccepted):
+        """Name on ``record`` the files of its email that no import reads."""
+        if not unaccepted:
+            return
+        record.message_post(
+            body=Markup("<p>%s</p>")
+            % _(
+                "This email also carried files that no installed import "
+                "reads; they were not imported: %s",
+                ", ".join(name for name, _content, _mimetype in unaccepted),
+            )
+        )
+
+    @api.model
+    def _mail_share_the_email(self, records, msg_dict, copy_first=False):
+        """Every import of one email shows that email. The records keep the
+        email's message id, so the gateway's post on the first one can be
+        trimmed to its own files (`message_post`); every other record gets a
+        quiet copy of the email with its own files; with more than one
+        record, each names the others. Logged, never posted: nobody is
+        notified and nobody becomes a follower. ``copy_first``: no gateway
+        post follows (the retry of a refused email), so the first record gets
+        a copy too."""
+        ref = msg_dict.get("message_id")
+        if ref:
+            records.write({"source_email_ref": ref})
+        if len(records) < 2 and not copy_first:
+            return
+        # Like the gateway's post: the cleaned text in the body; sender,
+        # subject and the email's own date on the message.
+        shown = mail_context.email_display(
+            self.env,
+            msg_dict.get("email_from"),
+            msg_dict.get("subject"),
+            msg_dict.get("date"),
+            msg_dict.get("body"),
+            with_header=False,
+        )
+        for record in records if copy_first else records[1:]:
+            copy = record._message_log(
+                body=shown,
+                subject=msg_dict.get("subject") or False,
+                author_id=msg_dict.get("author_id") or None,
+                email_from=msg_dict.get("email_from") or None,
+                message_type="email",
+                attachment_ids=record._mail_context_own_files().ids,
+            )
+            if msg_dict.get("date"):
+                copy.sudo().write({"date": msg_dict["date"]})
+        for record in records:
+            others = (records - record).filtered(lambda r: r.company_id == record.company_id)
+            if not others:
+                continue
+            # 🔴 CAPPED: every record naming every other one
+            # grows with the square of the count, and anybody can mail the
+            # alias a file of hundreds of invoices. The rest are counted; the
+            # inbox finds them all by the email.
+            named = others[:SIBLING_LINKS_SHOWN]
+            links = Markup(", ").join(other._get_html_link() for other in named)
+            more = len(others) - len(named)
+            if more:
+                links += Markup(" %s") % _("and %s more", more)
+            record._message_log(
+                body=Markup("<p>%s %s</p>") % (_("Came in the same email as:"), links)
+            )
+
+    def _mail_context_own_files(self):
+        """The files of this record's own document: those stored on it and
+        the ones its reader puts on the bill (a Finvoice package's images,
+        kept once on the first record of a file holding several invoices)."""
+        self.ensure_one()
+        own = self.env["ir.attachment"].search(
+            [("res_model", "=", self._name), ("res_id", "=", self.id)], order="id"
+        )
+        reader = self._import_reader()
+        if reader:
+            main, extras = self._source_bill_attachments(reader)
+            own |= main | extras
+        return own
+
+    @staticmethod
+    def _mail_file_key(name, content, info=None):
+        """``(name, sha1)`` of a file, the gateway's decoded text parts
+        encoded back the way `_mail_intake_files` does."""
+        if isinstance(content, str):
+            content = content.encode((info or {}).get("encoding") or "utf-8", "replace")
+        return name or "attachment", hashlib.sha1(content or b"").hexdigest()
+
+    def message_post(self, **kwargs):
+        """The gateway's post of the incoming email on the email's first
+        record: only this record's own files and the files no import reads
+        stay on it, the other imports' files are on their own records; the
+        text is cleaned like every copy (no remote picture is fetched). A
+        refused email's record gets the text cleaned too, but keeps every
+        file. Any other post is left alone."""
+        if len(self) != 1 or kwargs.get("message_type") != "email":
+            return super().message_post(**kwargs)
+        trim = bool(self.source_email_ref) and kwargs.get("message_id") == self.source_email_ref
+        # The gateway's post on the record its email just created: the
+        # record came by email and holds no email yet. A later reply has one.
+        arriving = trim or (self.source == "email" and not self._mail_source_message())
+        if not arriving:
+            return super().message_post(**kwargs)
+        if trim:
+            kwargs["attachments"] = self._mail_trimmed_attachments(kwargs.get("attachments"))
+        kwargs["body"] = mail_context.email_display(
+            self.env,
+            kwargs.get("email_from"),
+            kwargs.get("subject"),
+            kwargs.get("date"),
+            kwargs.get("body"),
+            with_header=False,
+        )
+        # Nobody becomes a follower because of the email. The gateway
+        # subscribes a known sender: 19.0 reads the first key, 18.0 the second.
+        quiet = self.with_context(
+            mail_post_autofollow_author_skip=True, mail_create_nosubscribe=True
+        )
+        return super(GoodaheadInvoiceImport, quiet).message_post(**kwargs)
+
+    def _mail_trimmed_attachments(self, attachments):
+        """The gateway's ``attachments`` less the files that are another
+        import's own document."""
+        self.ensure_one()
+        siblings = self.search(
+            [
+                ("source_email_ref", "=", self.source_email_ref),
+                ("company_id", "=", self.company_id.id),
+                ("id", "!=", self.id),
+            ]
+        )
+        mine = {
+            self._mail_file_key(a.name, a.raw) for a in self._mail_context_own_files()
+        }
+        theirs = {
+            self._mail_file_key(a.name, a.raw)
+            for sibling in siblings
+            for a in sibling._mail_context_own_files()
+        }
+        kept = []
+        for attachment in attachments or []:
+            info = attachment[2] if len(attachment) > 2 and isinstance(attachment[2], dict) else {}
+            key = self._mail_file_key(attachment[0], attachment[1], info)
+            if key in theirs and key not in mine:
+                continue
+            kept.append(attachment)
+        return kept
 
     @api.model
     def _mail_intake_values(self, msg_dict, custom_values):
@@ -1397,7 +1620,7 @@ class GoodaheadInvoiceImport(models.Model):
     def _import_reimport_meta(self):
         """The ``usage`` and ``model_name`` a re-import reports, since no read
         happens on that path. The AI add-on reports the stored ones; a
-        structured reader reports none (AC-21: no AI usage, ever)."""
+        structured reader reports none (no AI usage, ever)."""
         spec = self._import_reader_spec()
         if spec and spec.structured:
             return {"usage": None, "model_name": None}
@@ -1460,7 +1683,7 @@ class GoodaheadInvoiceImport(models.Model):
         the bill; see `_import_build_bill` for which one becomes its main
         document.
 
-        Validates ``invoice_data`` with the core validator (spec §6
+        Validates ``invoice_data`` with the core validator (and its
         tolerance), runs the duplicate rule, generates the standard e-invoice
         document — or takes ``document_xml``, a document the source already
         generated from the same data — decodes it into a draft bill under the
@@ -1523,8 +1746,8 @@ class GoodaheadInvoiceImport(models.Model):
                 "import.invalid_data", str(e), f"FAILED: {e}", extra_vals=stored
             )
 
-        # 🔴 THE DUPLICATE RULE RUNS BEFORE THE DOCUMENT IS GENERATED (T5,
-        # ADR-0009): a duplicate costs nothing more than its lookup. The bill
+        # 🔴 THE DUPLICATE RULE RUNS BEFORE THE DOCUMENT IS GENERATED: a
+        # duplicate costs nothing more than its lookup. The bill
         # builder runs it as well, for the sources that come in through
         # `_finalize_import`; here it has already run.
         stop = self._import_duplicate_stop(data, policy, extra_vals=stored)
@@ -1534,7 +1757,7 @@ class GoodaheadInvoiceImport(models.Model):
         xml_bytes = document_xml
         if not xml_bytes:
             try:
-                # AC-29, AC-31: a stated document is generated so the bill
+                # A stated document is generated so the bill
                 # carries its rows at their stated totals, nothing added.
                 precision = self.env["decimal.precision"].precision_get
                 document_data = stated_document_for_the_bill(
@@ -1570,7 +1793,7 @@ class GoodaheadInvoiceImport(models.Model):
         )
 
     # ------------------------------------------------------------------
-    # The duplicate rule (spec AC-22, ADR-0009, the core/source split)
+    # The duplicate rule (the core/source split)
     # ------------------------------------------------------------------
 
     def _import_duplicate_stop(self, invoice_data, policy=None, extra_vals=None):
@@ -1828,7 +2051,7 @@ class GoodaheadInvoiceImport(models.Model):
         server retries for a request.
 
         🔴 ON THE JOB'S LAST TRY IT RETURNS, and the caller records the
-        failure on the import (AC-08c). Raised there, queue_job fails the
+        failure on the import. Raised there, queue_job fails the
         job and the import keeps showing waiting with no reason. An AI
         reading's job has ONE try (max_retries 1), so for it the first
         conflict is the last."""
@@ -1941,7 +2164,7 @@ class GoodaheadInvoiceImport(models.Model):
         self.write(extraction_vals)
 
         # 🔴 THE DUPLICATE RULE, FOR EVERY SOURCE — INCLUDING A PDF READ BY
-        # THE AI (spec AC-22, AC-26's one deliberate change; ADR-0009). After
+        # THE AI. After
         # the extraction is persisted (a paid reading is kept, and an
         # override re-imports from it), before any bill exists. Until
         # the core/source split a duplicate PDF became a second draft bill carrying core's
@@ -2062,10 +2285,10 @@ class GoodaheadInvoiceImport(models.Model):
                     usage, model_name, company,
                     source_label=source_label,
                 )
-                # finvoice content AC-21, AC-22: last, so nothing above
-                # rewrites them.
+                # Last, so nothing above rewrites them.
                 self._import_einvoice_references(extracted, move)
                 self._import_keep_stated_row_amounts(extracted, move)
+                self._import_log_source_email(move)
         except Exception as e:
             if isinstance(e, PG_CONCURRENCY_EXCEPTIONS_TO_RETRY):
                 # Returns on the job's last try only: the failure below.
@@ -2110,8 +2333,7 @@ class GoodaheadInvoiceImport(models.Model):
         )
 
     def _import_einvoice_references(self, extracted, move):
-        """finvoice content AC-21: the buyer's order number and the buyer
-        reference the vendor sent, on the record and on the draft bill (its
+        """The buyer's order number and the buyer reference the vendor sent, on the record and on the draft bill (its
         source document and buyer reference). The bill's own reference stays
         the vendor's invoice number; no purchase order is looked for. A
         message without them leaves both exactly as before."""
@@ -2132,13 +2354,13 @@ class GoodaheadInvoiceImport(models.Model):
         move.write(bill_vals)
 
     def _import_keep_stated_row_amounts(self, extracted, move):
-        """finvoice content AC-22: a row sent with its gross price and a
+        """A row sent with its gross price and a
         discount carries the chosen percentage (the stated one when it makes
         the stated row amount, else the worked-out one), both checked at the
         price as stored; a decoded line that still misses the stated amount
         goes without a discount by the rule of every other row - its net
         price, or one unit at the stated amount when that price cannot be
-        stored (review F1) - so the stated amount wins."""
+        stored - so the stated amount wins."""
         data = extracted if isinstance(extracted, dict) else {}
         rows = [row for row in data.get("lines") or [] if row.get("line_total") is not None]
         lines = move.invoice_line_ids.filtered(lambda line: line.display_type == "product")
@@ -2151,7 +2373,7 @@ class GoodaheadInvoiceImport(models.Model):
         for line, row in zip(lines, rows):
             if "gross_price" not in row or not line.discount:
                 continue
-            # Signed: a negative row stays negative (review F4).
+            # Signed: a negative row stays negative.
             stated = row["line_total"]
             choice = finvoice_rows.import_discount(
                 row["quantity"], stored_price(row["gross_price"], price_digits), 1,
@@ -2167,7 +2389,7 @@ class GoodaheadInvoiceImport(models.Model):
 
     @staticmethod
     def _import_row_without_discount(line, row, price_digits):
-        """The stated row as a line without a discount (review F1): the
+        """The stated row as a line without a discount: the
         same rule as every other stated row (``undiscounted_row``)."""
         stated = row["line_total"]
         quantity = line.quantity or 1.0
@@ -2259,7 +2481,7 @@ class GoodaheadInvoiceImport(models.Model):
             # it; this ordering fix is unconditional, because it is correct
             # on both measured cores and inert where nothing competes for
             # the slot. ⚠️ "Inert" is not "pointless", and the legacy
-            # meaning is different from the US-deployment one: that core has no
+            # meaning is different from the search-plan one: that core has no
             # substitute-PDF feature at all, so nothing is being beaten to
             # the slot — what the early `.copy()` buys there is that the
             # bill HAS a main attachment, and that it is the vendor's
@@ -2302,7 +2524,7 @@ class GoodaheadInvoiceImport(models.Model):
     def _import_attach_files(self, move, main_attachment=None, extra_attachments=None):
         """Copy ``main_attachment`` and ``extra_attachments`` onto ``move``;
         the copy of ``main_attachment`` becomes the bill's main document when
-        it has none yet (no PDF came with the invoice — AC-25)."""
+        it has none yet (no PDF came with the invoice)."""
         Attachment = self.env["ir.attachment"]
         on_move = {"res_model": "account.move", "res_id": move.id}
         main = (main_attachment or Attachment).exists()
@@ -2315,7 +2537,7 @@ class GoodaheadInvoiceImport(models.Model):
             move._message_set_main_attachment_id(main_copy, force=True, filter_xml=False)
 
     def _check_reimport_data(self, extracted):
-        """SCR-02 "validation": a structured source's edited data is checked
+        """A structured source's edited data is checked
         with the core validator BEFORE anything changes, and a re-import that
         would fail again is refused with the reason — the record stays failed
         with its data. An AI reading's hand edit is deliberately not re-asked
@@ -2366,7 +2588,7 @@ class GoodaheadInvoiceImport(models.Model):
         "Re-import from JSON" and of a duplicate override of a paid reading."""
         self.ensure_one()
         AccountMove = self.env["account.move"]
-        # Not failed any more while it runs (ADR-0008: there is no stored
+        # Not failed any more while it runs (there is no stored
         # "processing"; this runs in the caller's request, not in a job).
         self.state = lifecycle.STATE_WAITING
         # The source's chance to repair the stored extraction before the
@@ -2451,8 +2673,8 @@ class GoodaheadInvoiceImport(models.Model):
     @api.model
     def _attention_failed_imports_section(self):
         """The ``failed_imports`` section of the shared e-invoicing attention
-        bubble (send ADR-0014): the same records as the bubble always counted
-       , for the user's active companies."""
+        bubble: the same records as the bubble always counted, for the user's
+        active companies."""
         count, imports = self._systray_attention_items()
         return {
             "label": _("Failed imports"),

@@ -110,7 +110,7 @@ class AccountEdiUbl(models.AbstractModel):
         customer_values = collected_values.get("customer_values") or {}
         Partner = self.env["res.partner"]
 
-        # A source's matching policy overrules core's plan (ADR-0010). Under a
+        # A source's matching policy overrules core's plan. Under a
         # non-default policy core's answer is discarded and replaced by the
         # policy's decision, which may be nobody; the default policy (the AI
         # source) takes the path below.

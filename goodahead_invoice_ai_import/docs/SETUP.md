@@ -40,7 +40,7 @@ have one incoming mail server per company configured.
 Checked, not assumed:
 
 * `fetchmail.server` has **no company field** — not in
-  `addons/mail/models/fetchmail.py` at the deployed revision, and no company
+  `addons/mail/models/fetchmail.py` at odoo/odoo 18.0, and no company
   column on the `fetchmail_server` table. It puts only
   `default_fetchmail_server_id` on the context.
 * So an incoming server decides **which mailbox is collected**, which is real
@@ -110,8 +110,8 @@ alias's decision or a fallback. A bill in the wrong company does not error
 fact on the record rather than left to be noticed at reconciliation.
 
 🔴 **`alias_contact` is not authentication.** "Authenticated Partners" checks the
-`From` header, and a `From` header is forgeable. On a large database that is
-over a hundred thousand partners who can cause a billed extraction, plus anyone
+`From` header, and a `From` header is forgeable. On a large database that can
+be many thousands of partners who can cause a billed extraction, plus anyone
 willing to spoof one of them. Decide this with that in mind; the module's own limits below
 are what actually bound the damage.
 

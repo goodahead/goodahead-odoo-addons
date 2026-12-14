@@ -258,7 +258,7 @@ class TestWhatIsNeverAutomatic(_SuggestionCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.vendor = cls.Partner.create(
-            {"name": "ZZ Example Fleet Hire & Hauling", "is_company": True}
+            {"name": "ZZ Vendor Beta Rental & Transport", "is_company": True}
         )
 
     def test_a_bank_account_is_never_written_even_when_the_vendor_has_none(self):

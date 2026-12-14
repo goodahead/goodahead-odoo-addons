@@ -5,7 +5,7 @@
 
 🔴 THE QUESTION THIS FILE ANSWERS. The module's most valuable guard is that a
 misread number never becomes a vendor bank account. That guard was built around
-the IBAN mod-97 check, and the US deployment's vendors do not have IBANs. The obvious
+the IBAN mod-97 check, and US vendors do not have IBANs. The obvious
 fear is that the guard would now reject every legitimate US account — a silent,
 total failure of the thing that matters most.
 

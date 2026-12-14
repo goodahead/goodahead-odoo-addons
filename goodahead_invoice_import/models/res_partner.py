@@ -387,7 +387,7 @@ class ResPartner(models.Model):
         return Partner.browse()
 
     # ------------------------------------------------------------------
-    # The matching policy (ADR-0010)
+    # The matching policy
     # ------------------------------------------------------------------
 
     @api.model
@@ -463,10 +463,10 @@ class ResPartner(models.Model):
 
         * ``vendor`` — the `res.partner` to set on the bill, or empty;
         * ``candidates`` — the vendor companies an ASSIGNING identifier pointed
-          at when it could not decide (all of them, uncapped — AC-05);
+          at when it could not decide (all of them, uncapped);
         * ``reason`` — False, ``"ambiguous"`` (one identifier, several vendor
           companies) or ``"conflict"`` (VAT number and Business ID, say, name
-          different vendor companies — AC-04b);
+          different vendor companies);
         * ``keys`` — the assigning identifiers that found anybody.
 
         🔴 THE DEFAULT POLICY IS `_ai_find_vendor`, CALLED AS IT ALWAYS WAS.

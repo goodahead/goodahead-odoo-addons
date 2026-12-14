@@ -333,6 +333,39 @@ class AccountMove(models.Model):
                 isinstance(seller, dict) and (seller.get("name") or "").strip()
             )
 
+    # The import that made this bill, found through
+    # the record's own (indexed) bill link with the reader's rights, so a
+    # record of a company the reader may not see is not found. A duplicate
+    # that only points at the bill is never it. Same `groups=` rule as the
+    # fields above: without it nobody outside accounting opens an invoice.
+    goodahead_import_id = fields.Many2one(
+        "goodahead.invoice.import",
+        string="Import",
+        compute="_compute_goodahead_import_id",
+        groups=_AI_VENDOR_GROUPS,
+    )
+
+    def _compute_goodahead_import_id(self):
+        Import = self.env["goodahead.invoice.import"]
+        made = {}
+        if self.ids:
+            for record in Import.search([("move_id", "in", self.ids)], order="id"):
+                made.setdefault(record.move_id.id, record)
+        for move in self:
+            move.goodahead_import_id = made.get(move.id, Import)
+
+    def action_open_goodahead_import(self):
+        """The bill's Import button: the record that made this bill."""
+        self.ensure_one()
+        return {
+            "type": "ir.actions.act_window",
+            "res_model": "goodahead.invoice.import",
+            "res_id": self.goodahead_import_id.id,
+            "view_mode": "form",
+            "views": [(False, "form")],
+            "target": "current",
+        }
+
     @api.depends("ai_vendor_suggestion_ids.state")
     def _compute_ai_vendor_suggestion_count(self):
         for move in self:
@@ -387,13 +420,13 @@ class AccountMove(models.Model):
             and move.commercial_partner_id
         )
 
-        # 🔴 MULTI-COMPANY IS NOT COSMETIC IN THIS DATABASE. Alpha LLC and
-        # Beta Inc. buy from each other, so a vendor can have a long
-        # history in one company and none at all in the other: "how many bills
-        # does this vendor have" has no answer until you say WHOSE bills.
-        # Counting across every company the reader happens to have ticked would
-        # show a reassuring 7 on a Beta bill for a vendor Beta has never bought
-        # from, which is precisely the wrong answer to the question asked. So
+        # 🔴 MULTI-COMPANY IS NOT COSMETIC. When two companies in one database
+        # buy from each other, a vendor can have a long history in one company
+        # and none at all in the other: "how many bills does this vendor have"
+        # has no answer until you say WHOSE bills. Counting across every company
+        # the reader happens to have ticked would show a reassuring 7 on a bill
+        # of company B for a vendor B has never bought from, which is precisely
+        # the wrong answer to the question asked. So
         # the key is (company, vendor) and the query is run once per company.
         totals = {}
         for company in counted.company_id:
@@ -890,9 +923,9 @@ class AccountMove(models.Model):
         inherits it — including `res.partner._import_retrieve_customer_from_ai_business_id`,
         the search-plan step that matches a vendor by business id and country.
 
-        ⚠️ On this tree's core that step is reached through
+        ⚠️ On a search-plan core that step is reached through
         `account.edi.ubl._import_ubl_retrieve_customer_search_plan`, NOT through
-        `res.partner._retrieve_partner` as on the source project's older core.
+        `res.partner._retrieve_partner` as on the older core.
         The context relay is the same; what reads it moved. See
         models/account_edi_ubl.py.
         """
@@ -1525,7 +1558,7 @@ class AccountMove(models.Model):
         """Find an existing vendor for the extracted seller.
 
         ⚠️ `company` IS THE BILL'S, AND IT WAS NOT PASSED AT ALL UNTIL
-        19.0.3.26.0 (PR #336 review finding 1). Without it `_ai_find_vendor`
+        19.0.3.26.0. Without it `_ai_find_vendor`
         falls back to `self.env.company`, and the import runs in a queue job
         whose `env.company` need not be the company the bill was filed on — so
         the guard protected the wrong company, which refuses a legitimate
@@ -1572,13 +1605,12 @@ class AccountMove(models.Model):
         🔴 THIS IS NOT A RETURN TO AUTOMATIC CREATION, AND THE DIFFERENCE IS THE
         ONLY REASON IT IS ALLOWED TO EXIST. Read
         `_create_partner_from_extraction` below before touching this: automatic
-        creation was removed in 19.0.3.0.0 on a measurement (a sample set of
-        seven vendor bills — six minted a duplicate beside an active, frequently
-        billed vendor), core's own two creates are suppressed, and the source
-        project's older version created vendors silently, which is exactly what
-        must not happen.
+        creation was removed in 19.0.3.0.0 (a printed name often differs from
+        the ledger, so it minted duplicates beside active, frequently billed
+        vendors), core's own two creates are suppressed, and creating vendors
+        silently is exactly what must not happen.
 
-        What was asked for, on bill C: a one-button way to create the contact
+        What this adds: a one-button way to create the contact
         from the document. A person pressing a button, having read the chatter note listing what was
         on the document and which existing vendors come closest, is a decision.
         A matcher guessing is not. The chatter note has invited this in words
@@ -1822,9 +1854,9 @@ class AccountMove(models.Model):
 
         🔴 THIS IS A DELIBERATE BEHAVIOUR CHANGE AND THE BIGGEST RISK IN
         19.0.3.0.0: A BILL WITH NO VENDOR CANNOT BE CONFIRMED. It is chosen
-        anyway, on the measurement on a sample set of seven vendor bills — six
-        were filed against a brand-new partner standing beside an active,
-        frequently billed vendor. Each of those costs: no purchase
+        anyway: a printed name that differs from the ledger files the bill
+        against a brand-new partner standing beside an active, frequently
+        billed vendor. Each of those costs: no purchase
         history, no payment terms, no bank details, an aged payable split across
         two records per vendor, and a duplicate that does not even sort to the
         top of the vendor dropdown, so the next person picks the old one and
@@ -1856,7 +1888,7 @@ class AccountMove(models.Model):
         if not name:
             return
 
-        # 🔴 THE BILL'S COMPANY, AND IT WAS MISSING (PR #336 review finding 1).
+        # 🔴 THE BILL'S COMPANY, AND IT WAS MISSING.
         # `_ai_find_vendor` now refuses on every one of its six steps — the
         # business-id step was the one that did not — but it can only refuse
         # against the company it is given, and this caller gave it none. In a
@@ -2075,8 +2107,7 @@ class AccountMove(models.Model):
 
         ``policy`` (core/source split): given a non-default `MatchingPolicy`, only
         its proposing identifiers offer candidates — the name as an exact,
-        case-insensitive name — and they are ranked by posted bills, as spec
-        AC-04 states. Without one (the AI source) the list is exactly what it
+        case-insensitive name — and they are ranked by posted bills. Without one (the AI source) the list is exactly what it
         was.
         """
         seller = seller or {}
@@ -2103,8 +2134,8 @@ class AccountMove(models.Model):
 
         name = str(seller.get("name") or "").strip()
         if name and policy is not None and policy.proposes(KEY_NAME):
-            # 🔴 UNDER A SOURCE'S OWN POLICY THE NAME IS AN EXACT NAME (spec
-            # AC-04: "exact name", ignoring case). A structured e-invoice
+            # 🔴 UNDER A SOURCE'S OWN POLICY THE NAME IS AN EXACT NAME
+            # (ignoring case). A structured e-invoice
             # states its seller's legal name; offering every vendor whose
             # name merely CONTAINS a word of it ("Oy", "Finland") is noise on
             # a screen meant to be acted on. The loose search below stays the
@@ -2134,19 +2165,18 @@ class AccountMove(models.Model):
             #
             # 🔴 `parent_id = False`, NEVER `is_company = True` — see the long
             # note in `_ai_match_existing_vendor`. With `is_company` this method
-            # returned an EMPTY LIST for `Northwind`, measured against a
-            # migrated test database, because `NORTHWIND - Smith reps` carries the
-            # flag unset like a large share of the vendors do. The candidate list is the
-            # whole first screen of F27, and it produced nothing on the one case
-            # the feature was designed around.
+            # returns an EMPTY LIST for `Northwind` whenever `NORTHWIND - Smith
+            # reps` carries the flag unset, as many migrated vendors do. The
+            # candidate list is the whole first screen of F27, and it would
+            # produce nothing on the very case the feature was designed around.
             remember(
                 Partner.search(
                     [("name", "ilike", loose), ("parent_id", "=", False)], limit=20
                 ),
                 _("similar name"),
             )
-            # 🔴 AND THE CHILD CONTACTS, THROUGH THEIR COMMERCIAL PARTNER —
-            # a review finding. `_ai_retrieve_partner_with_exact_name`
+            # 🔴 AND THE CHILD CONTACTS, THROUGH THEIR COMMERCIAL PARTNER.
+            # `_ai_retrieve_partner_with_exact_name`
             # ships unguarded on the argument that *"every partner core's
             # substring step could have matched is already in the set
             # `_ai_vendor_candidates` offers"*. It was not: core's legacy step
@@ -2218,14 +2248,14 @@ class AccountMove(models.Model):
         #
         # ⚠️ `company` is the BILL's company (see this method's docstring), so
         # another company's PARTNER is still offered — the intercompany case —
-        # while a contact OWNED by another company is not. On a two-company
-        # database a share of the vendors belong to the second company; offering
-        # one of those on an Alpha LLC bill is rule 3 being broken.
+        # while a contact OWNED by another company is not. In a multi-company
+        # database some vendors may belong to another company; offering one of
+        # those on this company's bill is rule 3 being broken.
         offered = self.env["res.partner"]._ai_drop_impossible_vendors(
             Partner.browse(list(reasons)), company=company or self.env.company
         )
         if policy is not None:
-            # AC-04: "ranked by their number of posted bills".
+            # Ranked by their number of posted bills.
             posted = self._ai_posted_bill_counts(offered, company=company)
             ranked = offered.sorted(
                 key=lambda partner: (
@@ -2411,8 +2441,8 @@ class AccountMove(models.Model):
     def _ai_document_row_codes(row):
         """The codes a document line is looked up by, exactly as the lookup
         (`_ai_vendor_supplierinfo_domain`) uses them: two rows with the same
-        codes give the same product. Not normalised (review finding): "AB  12"
-        and "AB 12" can be two products."""
+        codes give the same product. Not normalised: "AB  12" and "AB 12" can
+        be two products."""
         return tuple(str(row.get(key) or "") for key in ("product_code", "barcode"))
 
     def _ai_match_products_from_vendor(self):
@@ -2445,7 +2475,7 @@ class AccountMove(models.Model):
             return self.env["account.move.line"], len(targets)
 
         # Bill lines are matched to document lines by their label, NEVER BY
-        # POSITION (review finding): an equal line count does not say a line is
+        # POSITION: an equal line count does not say a line is
         # still its document row, since a deleted line and an added one keep the
         # count. A line whose label was edited, or that was added, is left for a
         # person.
@@ -2459,7 +2489,7 @@ class AccountMove(models.Model):
         # 🔴 EVERY bill line is paired with its document row, the lines that
         # have a product included: two "Item" rows (ART-A, ART-B) whose first
         # line already carries product A must leave ART-B, not ART-A, for the
-        # second line (review finding).
+        # second line.
         # 🔴 A LABEL SEVERAL ROWS SHARE:
         # - rows with the same codes (one product printed on several lines)
         #   are interchangeable: every line with the label takes their codes,
@@ -2807,8 +2837,8 @@ class AccountMove(models.Model):
         """Is the printed value the SAME THING as the stored one?
 
         🔴 WITHOUT THIS EVERY VENDOR WITH A PHONE IS A CONFLICT. The record
-        holds `+1 212-555-0111` and the Bluebird invoice prints `212.555.0111`:
-        the same telephone, measured, in the sample set. A straight string
+        holds `+1 212-555-0111` and an invoice prints `212.555.0111`: the same
+        telephone, written differently. A straight string
         comparison would queue a "difference" on nearly every bill, the count in
         the line under the Vendor field would be noise, and a line that is
         always there is a line nobody reads.
@@ -2945,7 +2975,7 @@ class AccountMove(models.Model):
         return rows
 
     def _ai_post_foreign_bank_account(self, account, partner):
-        """AC-07, under a policy with ``bank_account_lookup_only``: a bank
+        """Under a policy with ``bank_account_lookup_only``: a bank
         account printed on the invoice that is registered to a DIFFERENT
         partner than the matched vendor is never offered as a vendor data
         suggestion; the chatter names whose it is instead. Returns True when
