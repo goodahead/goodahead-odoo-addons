@@ -600,14 +600,14 @@
                     <table class="fi_box fi_pay" style="margin-top: 30px;" t-if="pay_bank">
                         <!--
                             Of the 189 mm block: 42 / 48 / 21 / 26 / 23 / 29 mm,
-                            each column the widest value it has had to hold plus
-                            its cell padding - and nothing on the slip wraps, so
-                            a column too narrow runs wide rather than breaking.
-                            The bank's name is the only unbounded value: "Northern
-                            Home Goods Oy" needs the 42 mm and "OP Yrityspankki"
-                            fits inside it. A 22-character IBAN at 9pt needs every
-                            millimetre of its 48, and the total carries the
-                            currency, so "3 880,41 EUR" needs 29. The BIC, the
+                            each column the widest value it must hold plus its
+                            cell padding - and nothing on the slip wraps, so a
+                            column too narrow runs wide rather than breaking.
+                            The bank's name is the only unbounded value: a
+                            22-character name needs the 42 mm and "OP
+                            Yrityspankki" fits inside it. A 22-character IBAN at
+                            9pt needs every millimetre of its 48, and the total
+                            carries the currency, so "9 999,99 EUR" needs 29. The BIC, the
                             reference and the due date are bounded and gave up
                             the rest.
                         -->

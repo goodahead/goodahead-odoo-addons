@@ -4,7 +4,44 @@ The shared import core, split out of `goodahead_invoice_ai_import` 19.0.3.33.0.
 Newest first. Test counts are the full gate of every add-on of the platform
 that was installed at that version.
 
-**Release gate (19.0):** 2,020 tests, 0 failed.
+**Release gate (19.0):** 2,127 tests, 0 failed.
+
+---
+
+19.0.1.19.1 — release clean-up: no functional change.
+
+- Comments, docstrings and test fixtures use invented examples only.
+  Upgrade: `-u goodahead_invoice_import`.
+
+---
+
+19.0.1.19.0 — the email an invoice came in, on every import of it and on its bill; the bill opens its import.
+
+### Added
+
+- **Every import of an email shows that email, with its own files only.**
+  An email with several invoices used to show the email and all of its
+  files on the first import only. Now the first import keeps the email
+  with its own files and the files no import reads; every other import
+  gets a copy of the email with its own files. The imports of one email
+  name each other with links (the first 20, then a count). The copies are logged: nobody is notified
+  and nobody becomes a follower. Pictures in the email are replaced by a
+  mark and never loaded from outside. A refused email retried later gives
+  its new imports the email the same way.
+- **The bill shows the email it came in** as an internal note, once per
+  bill (sender, subject, date and text). On the bill a very long text is
+  shortened and says so; the import keeps the full text.
+- **An Import button on the bill** opens the import that made it, for
+  bills made before this version too. A bill that a duplicate only points
+  at has no button. It is shown to the Billing group only, so a person
+  outside accounting still opens every invoice without an access error.
+
+### Not changed (owner decisions)
+
+- Imports from before this version are left as received: no copy of the
+  email and no sibling links are added to them. A bill made from an
+  import that holds no email shows none.
+- The bill does not name the other bills of the same email.
 
 ---
 
@@ -209,8 +246,8 @@ that was installed at that version.
 
 19.0.1.12.3 — release clean-up: invented test data, no functional change.
 
-- Comments, docstrings and tests no longer carry data from real documents
-  or databases; test documents are invented, same shapes.
+- Comments, docstrings and tests use invented data only; test documents
+  keep the same shapes.
 - The help text of the vendor's draft-bill count is reworded.
   Upgrade: `-u goodahead_invoice_import`.
 

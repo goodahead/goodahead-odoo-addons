@@ -314,8 +314,8 @@ class GoodaheadInvoiceImport(models.Model):
         because the two sound interchangeable and are not:
 
         * `fetchmail.server` has **no company field at all** (confirmed in
-          `addons/mail/models/fetchmail.py` at the deployed revision, and in the
-          database: `fetchmail_server` has no company column). It puts only
+          `addons/mail/models/fetchmail.py` at odoo/odoo 19.0, and in the
+          schema: `fetchmail_server` has no company column). It puts only
           `default_fetchmail_server_id` on the context. So having one incoming
           server per company decides which MAILBOX is collected, which is real
           and useful, and decides nothing about which company the record lands
@@ -324,14 +324,14 @@ class GoodaheadInvoiceImport(models.Model):
           company — the SAME one for every message, whichever mailbox it came
           from.
 
-        This database already answers it the right way for the native importer:
-        core's own journal aliases carry the company in `alias_defaults` —
-        `vendor-bills` has `{'move_type': 'in_invoice', 'company_id': 1, ...}`
-        and `vendor-bills-beta-inc` has `company_id: 2`. That second alias
-        exists precisely because one address cannot serve two companies.
+        Core answers it the right way for the native importer: each purchase
+        journal's alias carries the company in `alias_defaults` (e.g.
+        `{'move_type': 'in_invoice', 'company_id': 1, ...}`), so a second
+        company gets a second alias, because one address cannot serve two
+        companies.
 
-        Alpha LLC and Beta Inc. have DIFFERENT CHARTS OF ACCOUNTS,
-        and a bill imported into the wrong company does NOT fail: that company's
+        When two companies have DIFFERENT CHARTS OF ACCOUNTS,
+        a bill imported into the wrong company does NOT fail: that company's
         accounts resolve, the shared expense categories resolve, the bill posts,
         and nothing says it is in the wrong books. It is the quietest possible
         way to get this wrong, and it surfaces at reconciliation.

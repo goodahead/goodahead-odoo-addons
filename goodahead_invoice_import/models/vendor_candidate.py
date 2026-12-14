@@ -3,28 +3,10 @@
 
 """The existing vendors offered on a bill whose vendor was not recognised.
 
-🔴 WHY THESE ARE ROWS AND NOT A CHATTER LIST. Part 1 already posts the
-candidates to the chatter, and that is where they died: a chatter note is read,
-not acted on. The first design (a dedicated "Vendor Data" tab) was rejected
-for the same reason: buried in the last tab it gets lost, the accountant just
-searches for a vendor and the data never improves. The same objection applies
-to a note. So the candidates are RECORDS, shown inline under the Vendor field
-the accountant is already clicking, each with a button.
-
-🔴 AND THE BUTTON IS THE WHOLE FEATURE, NOT A CONVENIENCE. Picking a candidate
-runs `account.move._ai_apply_vendor_data`, which stores the invoice's phone and
-web domain as `goodahead.partner.identifier` rows on that vendor. That is how
-the matcher LEARNS: the Northwind bill comes from the manufacturer and the ledger
-holds `NORTHWIND - Smith reps`, the rep agency that sells for them — different
-company, different phone, different domain, and no rule derives one from the
-other. A person says so ONCE and the next bill matches by itself.
-
-⚠️ NO OWL. The list is an ordinary inline one2many with an object button. Two
-traps in this tree make a custom widget the wrong bet: 19.0's `evalPartialContext`
-SILENTLY DROPS a field-`context` key whose expression names a record field (so
-the move's id cannot be passed into a Many2one's context to rank its dropdown),
-and a duplicate OWL template name aborts the WHOLE `web.assets_web` bundle
-silently — a duplicate-template check exists because that already happened here.
+Candidates are records shown inline under the Vendor field, each with a button,
+so the choice is acted on rather than read in the chatter. Picking one runs
+``account.move._ai_apply_vendor_data``, which stores the invoice's phone and
+domain as identifiers on that vendor, so the next bill matches by itself.
 """
 
 from odoo import _, api, fields, models
@@ -42,10 +24,9 @@ class GoodaheadVendorCandidate(models.Model):
         index=True,
         string="Bill",
     )
-    # 🔴 STORED, FOR THE COMPANY RULE (security.xml). A candidate row names a
-    # vendor and its bill counts for one company's bill; a user of another
-    # company must not list it. The ORM fills it for existing rows when the
-    # add-on is upgraded.
+    # The bill's company, stored so record rules can scope the rows: a user
+    # of another company must not list it. Filled by the ORM for existing
+    # rows on upgrade.
     company_id = fields.Many2one(
         related="move_id.company_id",
         store=True,
@@ -86,10 +67,9 @@ class GoodaheadVendorCandidate(models.Model):
     partner_location = fields.Char(
         string="Where",
         compute="_compute_partner_location",
-        help="The vendor's town, shown under the name. 🔴 It is here because "
-        "the three candidates on a Northwind bill are called NORTHWIND, "
-        "`NORTHWIND - Smith reps` and `Northwind - Smith Reps`: the NAME does not "
-        "tell them apart and the town does. Computed, never stored — it is a "
+        help="The vendor's town, shown under the name, because several "
+        "candidates can carry almost the same name and the town tells them "
+        "apart. Computed, never stored — it is a "
         "display of the partner and must not become a second copy of it.",
     )
 
@@ -104,27 +84,15 @@ class GoodaheadVendorCandidate(models.Model):
     # ------------------------------------------------------------------
 
     def action_use_this(self):
-        """File the bill against this vendor, and LEARN from it.
+        """File the bill against this vendor and learn from the invoice.
 
-        Three things happen, in this order:
-
-        1. the bill gets the vendor;
-        2. `_ai_apply_vendor_data` fills the vendor's EMPTY fields from the
-           invoice, adds the invoice's phone and domain as identifier rows, and
-           queues every CONTRADICTION as a `goodahead.vendor.data.suggestion`
-           rather than overwriting anything;
-        3. the candidate rows for this bill are deleted — the question has been
-           answered and a stale list of alternatives beside a filed bill is
-           noise.
-
-        The chatter note comes out of step 2, with a first line naming who
-        picked. One note rather than two: the person who picked and what was
-        learned are the same event, and splitting them means the second half is
-        the one nobody reads.
+        Empty vendor fields are filled, phone and domain become identifiers,
+        contradictions are queued as suggestions, and the candidate rows are
+        removed.
         """
         self.ensure_one()
-        # Under the policy the bill's import used (core/source split): learning
-        # from a strict bill never writes a bank account.
+        # Under the policy the bill's import used: learning from a strict
+        # bill never writes a bank account.
         move = self.move_id._ai_with_import_policy()
         move.partner_id = self.partner_id
 
@@ -150,14 +118,10 @@ class GoodaheadVendorCandidate(models.Model):
 
     @api.model
     def _build_for_move(self, move, candidates):
-        """Store ``candidates`` (the dicts `_ai_vendor_candidates` returns).
+        """Replace the bill's candidates with ``candidates``.
 
-        Replaces whatever was there: a re-import of the same bill must not
-        stack two sets of alternatives.
-
-        `sudo()` on the write. The rows are produced by the import, which runs
-        in a queue job whose user is whoever uploaded the PDF — and an import
-        must never fail because of an ACL on a suggestion table.
+        Written with ``sudo()``: the import runs as whoever uploaded the PDF
+        and must not fail on an ACL for this table.
         """
         rows = self.sudo().search([("move_id", "=", move.id)])
         if rows:

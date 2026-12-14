@@ -27,7 +27,7 @@ class InvoicePromptProfile(models.Model):
     🔴 A BUILT-IN PROFILE IS NOT READ FROM ITS OWN FIELDS. US and EU ship as
     records so they can be chosen and duplicated, but the prompt they send is
     composed from `LOCALE_BLOCKS` by code, which is what keeps the composed US
-    prompt byte-identical to the one the US deployment runs. Their fields are a copy,
+    prompt byte-identical to the shipped US prompt. Their fields are a copy,
     refreshed on every upgrade by `_sync_builtin_profiles`, and read-only.
 
     A custom profile — a duplicate, edited — is sent as its fields say. The

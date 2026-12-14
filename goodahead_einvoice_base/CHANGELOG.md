@@ -4,6 +4,13 @@ Newest first.
 
 ---
 
+19.0.1.9.5 — licence notice: no functional change.
+
+- `lib/finvoice/schema/NOTICE` quotes the publisher's terms for the
+  bundled Finvoice 3.0 schema, with the source URL and the date checked.
+
+---
+
 19.0.1.9.4 — security fix.
 
 ### Security

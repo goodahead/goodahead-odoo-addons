@@ -10,4 +10,5 @@ except ImportError:  # pragma: no cover
 else:
     from . import test_finvoice_intake_limits
     from . import test_finvoice_source
+    from . import test_mail_context_intake
     from . import test_source_dispatch

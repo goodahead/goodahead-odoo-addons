@@ -6,6 +6,16 @@ Newest first. Test counts are the gate at that version.
 
 ---
 
+19.0.1.10.7 — reference documents linked, not bundled: no functional change.
+
+- The Finance Finland Finvoice reference documents (guidelines, data list,
+  schema diagram and a copy of the schema) are no longer shipped in
+  `docs/reference/finvoice/`; `docs/reference/README.md` links to the
+  publisher instead. The schema used at run time stays in
+  `goodahead_einvoice_base`.
+
+---
+
 19.0.1.10.6 — security fixes.
 
 ### Security

@@ -4,4 +4,4 @@
 imports the ERP: ``lib/`` stays pure Python, this package does
 not have to."""
 
-from . import ubl_generator
+from . import mail_context, ubl_generator

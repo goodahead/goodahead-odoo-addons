@@ -61,8 +61,8 @@ REQUEST_TIMEOUT = 300
 # The prompt: four country-neutral PROCEDURES with a locale block slotted in
 # ---------------------------------------------------------------------------
 #
-# 🔴 the dual-core design. The module is going open-source and runs on a Finnish
-# deployment as well as a US one, so the US tax, identifier and payment wording
+# 🔴 the dual-core design. The module serves Finnish and other European
+# companies as well as US ones, so the US tax, identifier and payment wording
 # had to stop being the only wording there is.
 #
 # WHAT STAYS, AND WHY IT IS NOT A LOCALE QUESTION. The four ordered procedures
@@ -91,8 +91,8 @@ REQUEST_TIMEOUT = 300
 # That also means the composition F31 writes as
 # `instructions = procedures + locale_block(country) + categories_block`
 # cannot be a concatenation here without reordering the prompt — and the
-# composed US prompt has to stay BYTE-IDENTICAL, because the US deployment is in
-# production on it (`tests/data/system_prompt_us_55ac5e7.txt`).
+# composed US prompt has to stay BYTE-IDENTICAL to the shipped US prompt
+# (`tests/data/system_prompt_us_55ac5e7.txt`).
 #
 # WHY `@@name@@` AND NOT `{name}`. `SYSTEM_PROMPT` is run through `str.format`
 # later, to fill `{categories_block}`, and the schema is full of doubled braces
@@ -499,8 +499,8 @@ LOCALE_EU = "eu"
 # one and "a generic EU/VAT block as the other shipped option" — and left the
 # question it raises unanswered: which one does a company in Japan, Brazil or
 # nowhere-in-particular get? Two blocks means one of them is the default, and
-# the default would have been the US one, because that is the deployment the
-# module was written on. That is precisely the defect the dual-core design had just
+# the default would have been the US one, because that is the locale the
+# module started with. That is precisely the defect the dual-core design had just
 # removed from the phone rule, where `US`/`CA` shaping was being applied to
 # numbers that were never North American. So there is a third block that names
 # no country, and `locale_for_country` answers None rather than guessing.
@@ -581,10 +581,10 @@ For a non-US vendor, copy a national or ISO 11649 ("RF…") reference verbatim."
 - A non-US VAT number keeps its country prefix (e.g. FI, DE, SE, NL)""",
 }
 
-# 🔴 THE VOCABULARY HERE IS A REAL DEPLOYMENT'S, NOT INVENTED. An earlier fork
-# of this module (**19.0.1.1.3**, `lib/claude_client.py`) carried a 90-line
-# prompt that a real Finnish deployment ran. The ISO 11649 RF form, the Y-tunnus example `0000007-8`, the
-# `FI00000158` VAT example and `58 for SEPA` all come from it verbatim.
+# 🔴 THE VOCABULARY HERE IS NOT INVENTED. An earlier fork of this module
+# (`lib/claude_client.py`) carried a 90-line Finnish prompt. The ISO 11649 RF
+# form, the Y-tunnus example `0000007-8`, the `FI00000158` VAT example and
+# `58 for SEPA` all come from it verbatim.
 #
 # 🔴 AND TWO THINGS CAME ACROSS THAT SHOULD NOT HAVE, BOTH FOUND BY A REVIEW FINDING
 # AND BOTH REPAIRED IN 19.0.3.14.0. They are listed here rather than in the
@@ -946,8 +946,8 @@ def _unfilled_markers(prompt):
             % prompt[max(0, at - 40):at + 40])
 
 
-# The prompt as the US deployment runs it, and as every pre-existing prompt test in
-# this module reads it. 🔴 It is NOT necessarily the prompt that is sent: that
+# The shipped US prompt, as every pre-existing prompt test in this module reads
+# it. 🔴 It is NOT necessarily the prompt that is sent: that
 # is `build_system_prompt(self.locale)`, chosen from the company's country. The
 # two coincide only on a US company, which is why
 # `test_the_composed_prompt_is_the_one_sent` asserts on the client's `system`
@@ -967,7 +967,7 @@ class ClaudeExtractionError(InvoiceDataError):
 # `test_connection` and `list_models` are deliberately absent: "Test Connection"
 # and "Sync Models" live in `goodahead_claude`'s own settings block, against the
 # same key. Two buttons doing the same thing against two clients is how the two
-# drifted apart on the source project.
+# drift apart.
 
 
 class ClaudeInvoiceExtractor(InvoiceDataValidator):
@@ -977,7 +977,7 @@ class ClaudeInvoiceExtractor(InvoiceDataValidator):
     ``client`` is `goodahead.claude.client` (an AbstractModel). It is injected
     rather than imported so that a test can pass a stub and NOTHING reaches the
     network — which is the only way these tests can run at all, since a real
-    call costs money and the source project has already had one retry storm.
+    call costs money and a retry loop against the live API multiplies the bill.
     """
 
     error_class = ClaudeExtractionError

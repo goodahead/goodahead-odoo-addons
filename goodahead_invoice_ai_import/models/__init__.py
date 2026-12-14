@@ -14,7 +14,7 @@ from . import res_config_settings
 #
 # The generic models (vendor matching, identifiers, candidates, suggestions,
 # expense categories, the core profile, the import record itself) live in
-# `goodahead_invoice_import` since the core/source split; this module extends what it reads.
+# `goodahead_invoice_import` since the split into a core and sources; this module extends what it reads.
 from . import account_move
 from . import account_journal
 from . import ai_invoice_import

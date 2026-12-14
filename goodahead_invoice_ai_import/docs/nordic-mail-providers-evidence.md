@@ -65,7 +65,7 @@ answers "is this a company".** It answers "is the mail on a corporate Microsoft
 
 Excluding any of these would make a real company's domain permanently
 unmatchable, which is the error this list cannot detect in itself.
-Pinned by `test_the_domains_measured_as_not_live_were_NOT_added`.
+Pinned by `test_domains_without_live_mail_were_not_added`.
 
 ---
 

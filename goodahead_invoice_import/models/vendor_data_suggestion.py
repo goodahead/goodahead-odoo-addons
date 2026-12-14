@@ -1,38 +1,20 @@
 # Copyright 2026 Goodahead Oy
 # License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl).
 
-"""One row per detail on an invoice that CONTRADICTS the vendor record — plus
-the two kinds of detail that wait for a person even when the record is empty.
+"""Invoice details that contradict the vendor record, awaiting a decision.
 
-🔴 THE SPLIT IS BY RISK, AND IT IS THE WHOLE DESIGN. Filling a field that is
-EMPTY cannot lose anything, so `account.move._ai_apply_vendor_data` writes it
-with nobody asked and logs it. Replacing something a person typed CAN lose
-something, so it becomes a row here and waits. The automatic half exists
-because asking permission for the safe half means nobody answers: the
-accountant just searches for a vendor and the data never improves.
-
-🔴 TWO FIELDS ARE NEVER AUTOMATIC, EMPTY OR NOT: a BANK ACCOUNT and a TAX ID.
-That is not fussiness about money. INVOICE FRAUD IS A CHANGED BANK ACCOUNT —
-the fraudster sends a real-looking invoice from a real-looking vendor with their
-own account on it — and vendor invoices do carry printed warnings about
-exactly that scam. An import that writes a bank account
-off a PDF is the attack, automated. So both arrive here as `is_sensitive` rows,
-marked, never pre-ticked, and applied only by a person who looked.
-
-🔴 AND THE VENDOR'S NAME IS NEVER SUGGESTED AT ALL — not automatically, not as
-a conflict, not in this table. It is the one field somebody curated on purpose.
-The ledger says `NORTHWIND - Smith reps` (the rep agency that sells for Northwind)
-and the invoice says `Northwind`; `Contoso` against `Fabrikam, LLC`; `Tailwind Fleet -
-Woodgrove Bank` against `Woodgrove Bank`. In every such case the LEDGER name is the
-useful one and the printed name is the one that would overwrite it.
+Filling an empty field loses nothing, so ``account.move._ai_apply_vendor_data``
+does it automatically; replacing an existing value becomes a row here. A bank
+account or tax id always waits for a person, even when the field is empty,
+because invoice fraud typically works by changing the bank account. The vendor
+name is never suggested: the curated name in the ledger is usually the useful
+one.
 """
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
 
-# The fields whose value is a bank account or a tax identity. Named once, read
-# by the apply and by the queue's own guard, so "sensitive" cannot come to mean
-# two different things in two places.
+# Single definition of "sensitive", shared by the apply and the queue's guard.
 SENSITIVE_FIELDS = ("vat", "bank_account")
 
 
@@ -48,8 +30,7 @@ class GoodaheadVendorDataSuggestion(models.Model):
         index=True,
         string="Bill",
     )
-    # 🔴 STORED, FOR THE COMPANY RULE (security.xml): a suggestion carries
-    # one company's invoice values — a bank account among them — and a user
+    # The bill's company, stored so record rules can scope the rows: a user
     # of another company must not list it. Filled by the ORM for existing
     # rows on upgrade.
     company_id = fields.Many2one(
@@ -98,20 +79,11 @@ class GoodaheadVendorDataSuggestion(models.Model):
         "and factory'. Read by a person, never by code.",
     )
 
-    # ------------------------------------------------------------------
-    # The decisions
-    # ------------------------------------------------------------------
-
     def action_apply(self):
-        """Write this one detail onto the vendor.
+        """Write this detail onto the vendor.
 
-        🔴 A PHONE, AN EMAIL OR A WEBSITE IS ADDED BESIDE, NOT OVER. Applying
-        one of those stores the value as a `goodahead.partner.identifier` row
-        and LEAVES the field on the contact alone, because a vendor is reached
-        on several numbers and addresses and the newest is not the only true
-        one. Replacing `orders@contoso-us.test` with whatever the latest invoice
-        happened to print would be a regression dressed up as an improvement —
-        F27 says so in those words. Everything else is an ordinary write.
+        A phone, email or website is added as a ``goodahead.partner.identifier``
+        row and the contact field is left alone, since a vendor may use several.
         """
         for row in self:
             if row.state != "pending":
@@ -121,22 +93,15 @@ class GoodaheadVendorDataSuggestion(models.Model):
         return True
 
     def action_dismiss(self):
-        """Say no, once, for everybody. The row stays as the record of the
-        decision rather than disappearing — otherwise the next bill from the
-        same vendor puts the same question in front of the same person, which
-        is the thing the queue exists to stop."""
+        """Dismiss the suggestion; the row is kept as a record of the decision."""
         self.filtered(lambda row: row.state == "pending").state = "dismissed"
         return True
 
     def action_apply_selected(self):
         """Apply every ticked row that is not a money detail.
 
-        🔴 A SENSITIVE ROW IS DELIBERATELY SKIPPED HERE, AND THIS IS STRICTER
-        THAN "a person ticked it". Select-all is one click, and the whole reason
-        a bank account waits for a person is that it should get somebody's
-        individual attention rather than ride along in a batch of nine address
-        corrections. The row's own Apply button still applies it, which is the
-        deliberate act the rule is actually asking for.
+        Sensitive rows are skipped even when ticked: they must be applied one
+        at a time with the row's own button.
         """
         rows = self.filtered(lambda row: row.state == "pending")
         sensitive = rows.filtered("is_sensitive")
@@ -159,27 +124,15 @@ class GoodaheadVendorDataSuggestion(models.Model):
         }
 
     def action_open_review(self):
-        """Open this row's VENDOR in the review dialog — every pending detail
-        that vendor has, not this one row.
+        """Open the review dialog with every pending detail of this vendor.
 
-        🔴 THIS IS WHAT A ROW CLICK IN THE QUEUE DOES (`<list action="…"
-        type="object">` in `views/vendor_data_suggestion.xml`), and the scope is
-        the point. The default row click opened a form on ONE suggestion, which
-        is the least useful thing to look at: the question is never "is this
-        phone number right" on its own, it is "what does this invoice claim
-        about this vendor". The queue is already grouped by vendor for the same
-        reason — one person does a vendor at a time, which is how the same
-        correction stops arriving seven times.
+        Used as the row-click action of the queue list view.
         """
         self.ensure_one()
         siblings = self.search(
             [("partner_id", "=", self.partner_id.id), ("state", "=", "pending")]
         )
         return self.env["goodahead.vendor.data.review"]._open_for(siblings)
-
-    # ------------------------------------------------------------------
-    # The writes themselves
-    # ------------------------------------------------------------------
 
     def _apply_one(self):
         self.ensure_one()
@@ -219,10 +172,8 @@ class GoodaheadVendorDataSuggestion(models.Model):
                 self.field_name, value, partner.country_id
             )
             if not record:
-                # 🔴 LOOK IT UP, NEVER CREATE IT. An import that creates them
-                # invents US "states" — say a SECOND "New Jersey" whose code is
-                # `1` — and the state code is what Odoo sends to a carrier,
-                # which refuses a booking over it.
+                # Never create a state or country: an invented state code is
+                # sent to carriers, which reject it.
                 raise UserError(
                     _(
                         "“%(value)s” is not a state or country Odoo knows for "
@@ -238,14 +189,11 @@ class GoodaheadVendorDataSuggestion(models.Model):
         partner[self.field_name] = value
 
     def _apply_bank_account(self):
-        """Record the account printed on the invoice against the vendor.
+        """Record the invoice's bank account on the vendor (manual action only).
 
-        Never on its own initiative — only from this button, pressed by a
-        person. The routing number comes from the stored extraction rather than
-        from this row, because `account.move._ai_record_routing_number` already
-        knows how to put it in `clearing_number` (Odoo's own home for it, which
-        `l10n_us` labels ABA/Routing) and a US account without one cannot be
-        paid into at all.
+        The routing number is taken from the stored extraction and written to
+        ``clearing_number`` (labelled ABA/Routing by ``l10n_us``), without
+        which a US account cannot be paid.
         """
         self.ensure_one()
         Bank = self.env["res.partner.bank"]
@@ -267,22 +215,12 @@ class GoodaheadVendorDataSuggestion(models.Model):
                 self.move_id, extracted
             )
 
-    # ------------------------------------------------------------------
-    # Building the rows
-    # ------------------------------------------------------------------
-
     @api.model
     def _replace_pending(self, move, partner, rows):
-        """Store ``rows`` as this bill's pending suggestions for ``partner``.
+        """Replace this bill's pending suggestions for ``partner`` with ``rows``.
 
-        Pending rows from an earlier run are dropped first, so re-importing the
-        same bill restates the question rather than asking it twice. Rows
-        already APPLIED or DISMISSED are left alone — they are the record of a
-        decision somebody made.
-
-        `sudo()` on the write for the same reason as the candidates: the import
-        runs in a queue job as whoever uploaded the PDF, and an import must
-        never fail on an ACL for a suggestion table.
+        Applied and dismissed rows are kept. Written with ``sudo()`` so the
+        import never fails on an ACL for this table.
         """
         stale = self.sudo().search(
             [
