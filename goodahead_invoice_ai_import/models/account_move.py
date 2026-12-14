@@ -145,7 +145,7 @@ class AccountMove(models.Model):
         """Which prompt locale block this company's bills are read with.
 
         🔴 AN UNSET OR UNKNOWN COUNTRY MUST NOT GET THE US BLOCK, and that is
-        the whole of this method. The module was written on a US deployment, so
+        the whole of this method. The module started with the US prompt, so
         "the default" and "the United States" are the same string here unless
         something stops them being — which is exactly the defect the dual-core design had
         just removed from the phone rule, where `US`/`CA` shaping was being

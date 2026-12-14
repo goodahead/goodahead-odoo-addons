@@ -3,7 +3,14 @@
 Newest first. Upgrade with `-u goodahead_invoice_ai_import` unless an entry
 says otherwise.
 
-**Release gate (18.0):** 2,043 tests, 0 failed.
+**Release gate (18.0):** 2,149 tests, 0 failed.
+
+---
+
+18.0.4.3.1 — release clean-up: no functional change.
+
+- Comments, docstrings and test fixtures use invented examples only.
+  Upgrade: `-u goodahead_invoice_ai_import`.
 
 ---
 
@@ -56,8 +63,8 @@ says otherwise.
 
 18.0.4.2.2 — release clean-up: invented test data, no functional change.
 
-- Comments, docstrings and tests no longer carry data from real documents
-  or databases; test documents are invented, same shapes.
+- Comments, docstrings and tests use invented data only; test documents
+  keep the same shapes.
 - The prompt's two example US addresses are invented ones of the same
   length and shape.
   Upgrade: `-u goodahead_invoice_ai_import`.

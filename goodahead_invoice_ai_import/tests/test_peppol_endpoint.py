@@ -459,11 +459,11 @@ class TestFinnishInvoiceImports(TransactionCase):
         extracted["currency"] = "USD"
         extracted["seller"].update(
             {
-                "name": "ZZ Shenzhen Catering Equipment Co Ltd",
+                "name": "ZZ Example Equipment Co Ltd",
                 "vat": None,
-                "business_id": "91440300MA5EXXXXXX",
-                "city": "Shenzhen",
-                "postal_code": "518000",
+                "business_id": "ZZCN0000000000001",
+                "city": "ZZ City",
+                "postal_code": "000000",
                 "country_code": "CN",
                 "iban": None,
                 "bic": None,

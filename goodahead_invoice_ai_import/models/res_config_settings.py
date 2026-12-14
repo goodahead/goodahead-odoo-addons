@@ -14,8 +14,8 @@ class ResConfigSettings(models.TransientModel):
     # against the same key and the same `goodahead.claude.model` registry. The
     # source module carried its own copies because it had its own client; in
     # this tree a second copy would be two buttons that look identical, talk to
-    # two different code paths and drift apart — which is exactly how the stale
-    # `DEFAULT_MODEL` survived on the source project.
+    # two different code paths and drift apart — which is exactly how a stale
+    # `DEFAULT_MODEL` survives.
     #
     # What stays is the one genuinely per-feature setting: which model invoice
     # extraction should use, overriding the company default.

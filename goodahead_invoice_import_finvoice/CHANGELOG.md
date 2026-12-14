@@ -3,7 +3,15 @@
 Newest first. Test counts are the full gate of the add-ons installed at that
 version.
 
-**Release gate (18.0):** 2,043 tests, 0 failed.
+**Release gate (18.0):** 2,149 tests, 0 failed.
+
+---
+
+18.0.1.6.4 — a test for the email of an import.
+
+- Test: a Finvoice file that came by email shows that email on its
+  import (`goodahead_invoice_import` 18.0.1.19.0). No code change.
+  Upgrade: `-u goodahead_invoice_import_finvoice`.
 
 ---
 

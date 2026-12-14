@@ -6,7 +6,7 @@
     "description": "Customer invoice PDF for Finnish companies: invoice details, "
     "amounts with and without VAT, a VAT breakdown, payment details and the "
     "Finnish bank bar code. See README.md.",
-    "version": "18.0.1.0.1",
+    "version": "18.0.1.0.2",
     "category": "Accounting",
     "author": "Goodahead Oy",
     "website": "https://www.goodahead.com/",

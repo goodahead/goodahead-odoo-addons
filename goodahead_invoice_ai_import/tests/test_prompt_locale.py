@@ -398,7 +398,7 @@ class TestTheLocaleBlocksDiffer(BaseCase):
                 self.assertNotIn(marker, eu)
                 self.assertNotIn(marker, generic)
 
-    def test_the_eu_block_carries_the_wording_a_real_deployment_used(self):
+    def test_the_eu_block_carries_the_wording_an_earlier_fork_used(self):
         """The EU block carries its expected vocabulary."""
         eu = build_system_prompt(LOCALE_EU)
         for marker in EU_ONLY_MARKERS:

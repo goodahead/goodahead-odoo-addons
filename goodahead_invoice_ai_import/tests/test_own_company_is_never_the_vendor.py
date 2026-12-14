@@ -42,7 +42,7 @@ UNKNOWN_VAT = "DE000000000"
 TRAP_NAME = "ZZ Own Company Trap OU"
 
 #: A valid Belgian IBAN (the canonical documentation example).
-TRAP_IBAN = "BE20 0631 3579 2456"
+TRAP_IBAN = "BE68 5390 0754 7034"
 
 #: A second valid IBAN, for the genuine-vendor control.
 OTHER_IBAN = "BE71 0961 2345 6769"

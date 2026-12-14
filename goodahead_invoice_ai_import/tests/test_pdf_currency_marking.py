@@ -38,88 +38,85 @@ from .test_currency_from_country import (
     _model_inferred_extraction,
 )
 
-# The routing line of the sample freight bill: `ILS` (also the ISO code of the
-# Israeli new shekel) beside a round number, with no amount word before it.
-_ROUTING_LINE = "*ZZX  RZONE01/05/26       ILS 40318"
+# The routing line of the invented freight fixture: `ILS` (also the ISO code of
+# the Israeli new shekel) beside a five-digit ungrouped integer, with no amount
+# word before it. It must NOT read as a currency marking.
+_ROUTING_LINE = "*ZZR  ZONE01       ILS 10000"
 
-# Charge block of an invented US freight bill (carrier "ZZX"), laid out the way
-# such bills print their text layer. Every amount is bare; the only ISO-like
-# token is `ILS` in a routing field (see
-# `test_the_naive_rule_would_have_broken_the_fix`). The figures add up:
-# 2,825.20 less 88% discount, plus fuel surcharge and fees, is 428.48.
+# An invented carrier invoice whose text layer prints no currency at all: every
+# amount is bare, and the only ISO-like token is `ILS` in the routing line (see
+# `test_the_naive_rule_would_have_broken_the_fix`). Long enough (over 395
+# alphanumeric characters) to stand for a full one-page bill. The figures add
+# up: 1,000.00 less 70% discount, plus 50.00 fuel and 50.00 handling, is 400.00.
 _FREIGHT_CHARGE_BLOCK = [
-    "ORIGINAL INVOICE",
-    "PAGE 1  OF  2",
-    "ZZXE     PRIORITY",
-    "Freight Bill Number 555000000101",
-    "Ship Date / Invoice Date 01/27/2026 / 02/03/2026",
-    "Bill of Lading Number ZZ00000-00001",
+    "ZZ CARRIER INVOICE",
+    "PAGE 1 OF 1",
+    "Invoice Number ZZ-0000-0001",
+    "Ship Date / Invoice Date 01/10/2026 / 01/12/2026",
+    "Bill of Lading Number ZZBOL000001",
     "Terms PREPAID",
-    "Origin / Destination NWK / TMP",
-    "Total Amount Due 428.48",
-    "Payment Due Date 03/05/2026",
-    "PIECES PALLETS HM DESCRIPTION WT(LBS) NMFC CLASS RATE TOTAL CHARGES",
-    "4 REFRIGERATOR / FREEZER 180 360 1412.60 2,825.20",
-    "CARRIER REST API",
-    "APPOINTMENT DELIVERY **",
+    "Origin / Destination ZZA / ZZB",
+    "Shipper ZZ SAMPLE SHIPPER EXAMPLETON",
+    "Consignee ZZ SAMPLE CONSIGNEE EXAMPLETON",
+    "Total Amount Due 400.00",
+    "Payment Due Date 02/11/2026",
+    "PIECES DESCRIPTION WEIGHT RATE CHARGES",
+    "2 ZZ SAMPLE GOODS ON PALLETS 100 500.00 1,000.00",
     _ROUTING_LINE,
-    "UPDATE PER INSPECTION",
-    "0000088 CUBIC FEET",
-    "006696 FUEL SURCHG LTL SHPT 19.75% 66.96",
-    "880  LESS DISCOUNT .880 2,486.18-",
-    "0700 NOTIFY CHARGE 7.00",
-    "0001550 WEIGHT VALIDATION FEE 15.50",
-    "Rate Tariff: ZZ-000000-100-000",
+    "ZZ HANDLING NOTE FOR THE DRIVER",
+    "LESS DISCOUNT 70% 700.00-",
+    "FUEL SURCHARGE 50.00",
+    "HANDLING CHARGE 50.00",
+    "Reference ZZ-REF-000001",
     "PLEASE PAY THIS AMOUNT",
-    "428.48",
-    "555000000101 000000042848 02032026 1",
+    "400.00",
+    "0000000001 000000040000 01122026 1",
 ]
 
-# One money-bearing excerpt per invented sample document, with the expected
-# markings. Each one reproduces a layout that the rules have to get right: a
-# bare amount beside a `$` one, `CHECKS IN USD:` with no amount, a `$` fee in
-# running text, a percentage beside a `$`, and two pages with no marking at all.
+# One money-bearing excerpt per invented layout, with the expected markings.
+# Each keeps one shape the rules have to get right: a bare amount beside a `$`
+# one, `CHECKS IN USD:` with no amount, a `$` fee in running text, a percentage
+# beside a `$`, and two pages with no marking at all.
 _SAMPLE_DOCUMENTS = (
     (
-        "truck rental invoice",
-        "Total charges           312.64             $312.64",
+        "rental invoice",
+        "Total charges           100.00             $100.00",
         ["$"],
     ),
     (
         "cash sale receipt",
-        "Amount Paid:    \n$248.90\nCHECKS IN USD: \nSubtotal: $229.10",
+        "Amount Paid:    \n$200.00\nCHECKS IN USD: \nSubtotal: $180.00",
         ["$", "USD"],
     ),
     (
-        "equipment supplier invoice",
-        "Sale Amount 641.20\nFreight 0.00\nTax 0.00\nTotal $641.20",
+        "supplier invoice",
+        "Sale Amount 300.00\nFreight 0.00\nTax 0.00\nTotal $300.00",
         ["$"],
     ),
     (
         "manufacturer invoice",
-        "DELIVERY  Freight Charge1 85.00 85.00\n$432.18\n$432.18",
+        "DELIVERY  Freight Charge1 50.00 50.00\n$250.00\n$250.00",
         ["$"],
     ),
     (
-        "restaurant equipment invoice",
-        "*A $35.00 FEE APPLIES TO ANY RETURNED CHECK\n$517.46",
+        "equipment invoice",
+        "*A $10.00 FEE APPLIES TO EACH LATE PAYMENT\n$500.00",
         ["$"],
     ),
     (
-        "truck leasing invoice",
-        "TOTAL\n$41.70 \nAdmin Fee (20%) - - $6.95",
+        "leasing invoice",
+        "TOTAL\n$40.00 \nService Fee (20%) - - $8.00",
         ["$"],
     ),
     (
-        "fuel card statement",
-        "ACCOUNT NUMBER CREDIT LIMIT DAYS THIS PERIOD BILL CLOSING DATE "
-        "PAYMENT DUE DATE** AMOUNT DUE\n"
-        "0000-00-000000-0 7500.00 14 OCT-02-2026 OCT-16-2026 3184.62\n"
-        "3090.15 3090.15 3186.92 2.30 3184.62",
+        "card statement",
+        "ACCOUNT NUMBER CREDIT LIMIT CLOSING DATE AMOUNT DUE\n"
+        "0000-00-000000-0 1000.00 2026-01-31 500.00\n"
+        "400.00 100.00 500.00",
         [],
     ),
     (
-        "freight carrier bill",
+        "carrier invoice",
         "\n".join(_FREIGHT_CHARGE_BLOCK),
         [],
     ),
@@ -154,7 +151,7 @@ def _freight_pdf():
 _PLAIN_BODY = [
     "ACME SUPPLY COMPANY",
     "Invoice number 44812 dated 03 February 2026",
-    "Remit to PO Box 1180 Trenton New Jersey 08650",
+    "Remit to PO Box 1000 Sampleton Zedland 00000",
     "Terms net thirty days from the date of this invoice",
     "Line one commercial refrigeration unit model RX220 quantity one",
     "Delivery scheduled for the fourteenth of February 2026",
@@ -315,7 +312,7 @@ class TestWhatCountsAsACurrencyMarking(BaseCase):
     """The regex half: pure text in, markings out. No PDF, no database."""
 
     def test_the_sample_documents(self):
-        """Six sample documents print a currency; the freight bill and the fuel
+        """Six sample layouts print a currency; the carrier invoice and the card
         statement print none."""
         for name, excerpt, expected in _SAMPLE_DOCUMENTS:
             with self.subTest(document=name):
@@ -326,7 +323,7 @@ class TestWhatCountsAsACurrencyMarking(BaseCase):
                 )
 
     def test_the_naive_rule_would_have_broken_the_fix(self):
-        """A bare ISO code needs an amount shape: `ILS 40318` in a routing field
+        """A bare ISO code needs an amount shape: `ILS 10000` in a routing field
         is not a marking."""
         text = "\n".join(_FREIGHT_CHARGE_BLOCK)
         self.assertIn("ILS", text, "precondition: the trap is on the page")
@@ -338,7 +335,7 @@ class TestWhatCountsAsACurrencyMarking(BaseCase):
 
     def test_a_code_against_an_amount_is_a_marking(self):
         for text in (
-            "Total USD 428.48",
+            "Total USD 400.00",
             "Total 1,234.56 CAD",
             "Summe EUR 1.234,56",
             "Yhteensä 1 234,56 EUR",
@@ -365,12 +362,12 @@ class TestWhatCountsAsACurrencyMarking(BaseCase):
         """Common false positives: `$` in a part number, `kr` inside words,
         code-like abbreviations and address lines."""
         for text in (
-            "Item ZZQ-7710$K Countertop Clear Safety Shield",  # $ in a part no.
+            "Item ZZPT1000$B ZZ Sample Item",  # $ in a part no.
             "Levereras i en kruka, kräver bevattning",  # kr inside words
             "TOP FLOOR, 15 MAD AVENUE, SUITE 400",  # TOP and MAD, no money
             "Send payment to: P O BOX 900118 EXAMPLETON OH 45999-0118",
-            "I/L PRO Number",  # PRO, LBS, NMFC, ZZX: none of them codes
-            "Origin / Destination NWK / TMP",
+            "I/L PRO Number",  # PRO: shaped like a code, but not one
+            "Origin / Destination ZZA / ZZB",
             # Carries an amount, so the `kr` letter guard is actually reached.
             "Levereras i en kruka for 1 500,00 kruka",
             "Kr. Johansson, Storgatan 14",  # `Kr.` as an initial, no amount
@@ -408,7 +405,7 @@ class TestWhatCountsAsACurrencyMarking(BaseCase):
 
     def test_what_it_under_reports_on_purpose(self):
         """The deliberate under-report: a bare code against a round amount with
-        no announcing word, which is the shape of `ILS 40318`."""
+        no announcing word, which is the shape of `ILS 10000`."""
         self.assertEqual(
             pdf_currency.currency_markings_in_text("CAD 500"),
             [],
@@ -604,7 +601,7 @@ class TestTheTextLayerVerdict(BaseCase):
     def test_a_marked_page_is_seen_as_marked(self):
         """Control: a page that prints `$` is reported as printed."""
         verdict = pdf_currency.scan_pdf_for_currency(
-            _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $428.48"])
+            _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $400.00"])
         )
         self.assertEqual(verdict["verdict"], pdf_currency.PRINTED)
         self.assertEqual(verdict["markings"], ["$"])
@@ -912,7 +909,7 @@ class TestWhichSourceDecides(BaseCase):
     def test_the_text_layer_beats_the_model_saying_null(self):
         """A printed `¥` the model did not report: the text layer decides, so the
         gate stays closed."""
-        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["TOTAL ¥ 2,825.20"])
+        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["TOTAL ¥ 1,000.00"])
         data = self._verdict(pdf, {CURRENCY_SYMBOL_KEY: None})
         self.assertFalse(nothing_was_printed(data))
         self.assertFalse(data[CURRENCY_MARKING_KEY]["agree"])
@@ -1004,14 +1001,14 @@ class TestTheFreightBillImports(BaseCase):
 
     def test_a_marked_page_still_blocks_the_fallback(self):
         """Control: on a page that prints `$`, nothing is marked as inferred."""
-        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $428.48"])
+        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $400.00"])
         data = _model_inferred_extraction(**{CURRENCY_SYMBOL_KEY: None})
         result = self._extract(data, pdf)
         self.assertNotIn(CURRENCY_INFERRED_KEY, result["data"])
 
     def test_a_printed_symbol_the_model_missed_fails_the_import(self):
         """A printed `¥` the model missed, with no currency resolved, fails."""
-        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["TOTAL ¥ 2,825.20"])
+        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["TOTAL ¥ 1,000.00"])
         data = _model_inferred_extraction(
             currency=None, **{CURRENCY_SYMBOL_KEY: None}
         )
@@ -1154,7 +1151,7 @@ class TestTheNoteIsPostedOnTheBill(_NoClaudeMixin, TransactionCase):
 
     def test_an_ordinary_marked_bill_posts_no_such_note(self):
         """Control: a bill whose page prints `$` gets no such note."""
-        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $428.48"])
+        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $400.00"])
         extracted = self._usd_extraction(pdf)
         rec, result = self._run(extracted)
         self.assertTrue(result.startswith("OK"), result)
@@ -1208,7 +1205,7 @@ class TestTheNoteIsPostedOnTheBill(_NoClaudeMixin, TransactionCase):
 
     def test_the_add_direction_can_still_decline(self):
         """Control: over a page that prints `$`, re-import adds no marker."""
-        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $428.48"])
+        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $400.00"])
         extracted = self._old_usd_extraction()
         rec, stored = self._reimport(extracted, pdf_bytes=pdf)
         self.assertEqual(
@@ -1222,7 +1219,7 @@ class TestTheNoteIsPostedOnTheBill(_NoClaudeMixin, TransactionCase):
     def test_an_old_record_is_re_decided_from_its_own_pdf(self):
         """An old record whose page prints `$` is re-decided from its PDF: the
         marker drops and no note is posted."""
-        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $428.48"])
+        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $400.00"])
         extracted = self._pre_verdict_extraction()
         self.assertNotIn(
             CURRENCY_MARKING_KEY, extracted, "precondition: no stored verdict"
@@ -1272,7 +1269,7 @@ class TestTheNoteIsPostedOnTheBill(_NoClaudeMixin, TransactionCase):
             pdf_currency.UNKNOWN,
             "precondition: the unreadable attachment stored an UNKNOWN",
         )
-        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $428.48"])
+        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $400.00"])
         _rec2, after_the_fix = self._reimport(after_the_bad_one, pdf_bytes=pdf)
         self.assertEqual(
             after_the_fix[CURRENCY_MARKING_KEY]["text_layer"],
@@ -1290,7 +1287,7 @@ class TestTheNoteIsPostedOnTheBill(_NoClaudeMixin, TransactionCase):
             text_layer=pdf_currency.PRINTED,
             markings=["€"],
         )
-        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $428.48"])
+        pdf = _pdf_of(_FREIGHT_CHARGE_BLOCK + ["Total Amount Due $400.00"])
         _rec, stored = self._reimport(extracted, pdf_bytes=pdf)
         self.assertEqual(
             stored[CURRENCY_MARKING_KEY]["markings"],

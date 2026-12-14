@@ -399,9 +399,9 @@ class TestSourceInterface(TransactionCase):
     def test_ac04b_phone_match_only_proposes_under_the_strict_policy(self):
         # The same printed string, so core's own exact phone step matches too:
         # the policy has to overrule the decoder, not only our own steps.
-        vendor = self._vendor("ZZ Phone Vendor Oy", phone="+358401234567")
+        vendor = self._vendor("ZZ Phone Vendor Oy", phone="+358405550101")
         record, result = self._import(
-            self._data(number="ZZ-T4-PHONE", name="ZZ Other Name", phone="+358401234567")
+            self._data(number="ZZ-T4-PHONE", name="ZZ Other Name", phone="+358405550101")
         )
         self.assertEqual(result.outcome, "imported", record.error_message or "")
         self.assertFalse(result.move.partner_id, "a phone match never sets the vendor")
@@ -427,11 +427,11 @@ class TestSourceInterface(TransactionCase):
         """AC-04 "exact name": under the strict policy a vendor is offered by
         name only when its name IS the printed name (case aside); the AI's
         default list keeps its loose search."""
-        exact = self._vendor("ZZ Northwind Oy")
-        lookalike = self._vendor("ZZ Northwind Reps Oy")
+        exact = self._vendor("ZZ Kestrel Oy")
+        lookalike = self._vendor("ZZ Kestrel Reps Oy")
         percent = self._vendor("ZZ 100 Percent Oy")
         Move = self.env["account.move"]
-        seller = {"name": "zz NORTHWIND oy", "country_code": "FI"}
+        seller = {"name": "zz KESTREL oy", "country_code": "FI"}
         strict = Move._ai_vendor_candidates(seller, company=self.company, policy=STRICT_POLICY)
         offered = {candidate["partner"] for candidate in strict}
         self.assertIn(exact, offered)
@@ -445,9 +445,9 @@ class TestSourceInterface(TransactionCase):
         self.assertNotIn(percent, {candidate["partner"] for candidate in strict})
 
     def test_ac04b_default_policy_still_assigns_by_phone_and_domain(self):
-        by_phone = self._vendor("ZZ Default Phone Oy", phone="+358409876543")
+        by_phone = self._vendor("ZZ Default Phone Oy", phone="+358405550102")
         record, result = self._import(
-            self._data(number="ZZ-T4-DEF1", name="ZZ Something Else", phone="+358409876543"),
+            self._data(number="ZZ-T4-DEF1", name="ZZ Something Else", phone="+358405550102"),
             policy=DEFAULT_POLICY,
         )
         self.assertEqual(result.outcome, "imported", record.error_message or "")

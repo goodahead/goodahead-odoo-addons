@@ -148,11 +148,11 @@ class TestNormalisers(_NoClaudeMixin, TransactionCase):
 
     def test_domains_out_of_emails_urls_and_bare_names(self):
         for printed, expected in (
-            ("info@zzlibertyimport.com", "zzlibertyimport.com"),
-            ("https://www.zzbluestonemfg.com/", "zzbluestonemfg.com"),
-            ("Zzharborfoods.com", "zzharborfoods.com"),
-            ("zzfleetcardmanager.com", "zzfleetcardmanager.com"),
-            ("AR@zzexamplefleethire.com", "zzexamplefleethire.com"),
+            ("info@zz-vendor-alpha.example", "zz-vendor-alpha.example"),
+            ("https://www.zz-vendor-gamma.example/", "zz-vendor-gamma.example"),
+            ("Zz-Vendor-Delta.example", "zz-vendor-delta.example"),
+            ("zz-card-portal.example", "zz-card-portal.example"),
+            ("AR@zz-vendor-beta.example", "zz-vendor-beta.example"),
             ("http://vendor.example.org:8080/contact?x=1", "vendor.example.org"),
         ):
             self.assertEqual(
@@ -186,19 +186,19 @@ class TestVendorIdentifierMatching(_NoClaudeMixin, TransactionCase):
 
         # The record holds a fully punctuated number and the invoice prints a bare
         # one; core's phone step compares the two as strings and fails.
-        cls.liberty = cls.Partner.create(
+        cls.alpha = cls.Partner.create(
             {
-                "name": "ZZ Liberty Import",
+                "name": "ZZ Vendor Alpha Import",
                 "is_company": True,
                 "phone": "+1 212-555-0112",
-                "email": "info@zzlibertyimport.com",
+                "email": "info@zz-vendor-alpha.example",
             }
         )
         # The record holds a phone and no email; the invoice prints a different
         # phone and an email. Nothing may match it.
-        cls.fleet_hire = cls.Partner.create(
+        cls.beta = cls.Partner.create(
             {
-                "name": "ZZ Example Fleet Hire & Hauling",
+                "name": "ZZ Vendor Beta Rental & Transport",
                 "is_company": True,
                 "phone": "+1 877-555-0166",
             }
@@ -209,31 +209,31 @@ class TestVendorIdentifierMatching(_NoClaudeMixin, TransactionCase):
     # ------------------------------------------------------------------
 
     def test_creating_a_partner_derives_its_identifiers(self):
-        rows = self.liberty.identifier_ids
+        rows = self.alpha.identifier_ids
         self.assertEqual(
             sorted((r.kind, r.value) for r in rows),
-            [("domain", "zzlibertyimport.com"), ("phone", "2125550112")],
+            [("domain", "zz-vendor-alpha.example"), ("phone", "2125550112")],
         )
 
     def test_changing_a_phone_adds_a_row_and_removes_none(self):
         """A new phone adds a row and keeps the old one, so old bills still match."""
-        before = {(r.kind, r.value) for r in self.liberty.identifier_ids}
-        self.liberty.write({"phone": "(212) 555-0171"})
-        after = {(r.kind, r.value) for r in self.liberty.identifier_ids}
+        before = {(r.kind, r.value) for r in self.alpha.identifier_ids}
+        self.alpha.write({"phone": "(212) 555-0171"})
+        after = {(r.kind, r.value) for r in self.alpha.identifier_ids}
 
         self.assertTrue(before < after, "the old identifiers must survive")
         self.assertIn(("phone", "2125550171"), after)
 
     def test_a_write_without_a_contact_field_adds_nothing(self):
         """A write that touches no contact field leaves the identifiers alone."""
-        before = len(self.liberty.identifier_ids)
-        self.liberty.write({"comment": "ZZ unrelated edit"})
-        self.assertEqual(len(self.liberty.identifier_ids), before)
+        before = len(self.alpha.identifier_ids)
+        self.alpha.write({"comment": "ZZ unrelated edit"})
+        self.assertEqual(len(self.alpha.identifier_ids), before)
 
     def test_the_same_identifier_is_not_stored_twice(self):
         """The same domain from two addresses is stored once."""
-        self.liberty.write({"email": "accounts@zzlibertyimport.com"})
-        domains = self.liberty.identifier_ids.filtered(lambda r: r.kind == "domain")
+        self.alpha.write({"email": "accounts@zz-vendor-alpha.example"})
+        domains = self.alpha.identifier_ids.filtered(lambda r: r.kind == "domain")
         self.assertEqual(len(domains), 1, "one domain, two addresses")
 
     # ------------------------------------------------------------------
@@ -244,18 +244,18 @@ class TestVendorIdentifierMatching(_NoClaudeMixin, TransactionCase):
         """A vendor is found by a differently formatted phone; core compares
         phone strings exactly."""
         match = self.AM._ai_match_existing_vendor(
-            {"name": "ZZ Liberty Example Equipment Import (NY)Inc.",
+            {"name": "ZZ Vendor Alpha Equipment Import (NY)Inc.",
              "phone": "212-555-0112"}
         )
-        self.assertEqual(match, self.liberty)
+        self.assertEqual(match, self.alpha)
 
-    def test_fleet_hire_is_not_matched_on_a_phone_that_is_not_its_own(self):
+    def test_beta_is_not_matched_on_a_phone_that_is_not_its_own(self):
         """Control: a different phone on the document does not match the vendor."""
         match = self.AM._ai_match_existing_vendor(
             {
-                "name": "ZZ Example Fleet Hire",
+                "name": "ZZ Vendor Beta Rental",
                 "phone": "718-555-0164",
-                "email": "AR@zzexamplefleethire.com",
+                "email": "AR@zz-vendor-beta.example",
             }
         )
         self.assertFalse(match, "nothing on this document identifies the vendor")
@@ -264,23 +264,23 @@ class TestVendorIdentifierMatching(_NoClaudeMixin, TransactionCase):
         """Another mailbox on the same email domain matches."""
         match = self.AM._ai_match_existing_vendor(
             {"name": "ZZ Some Other Legal Name",
-             "email": "purchasing@zzlibertyimport.com"}
+             "email": "purchasing@zz-vendor-alpha.example"}
         )
-        self.assertEqual(match, self.liberty)
+        self.assertEqual(match, self.alpha)
 
     def test_a_vendor_is_found_by_its_website_domain(self):
         """The website domain matches where the email did not."""
-        harbor = self.Partner.create(
+        delta = self.Partner.create(
             {
-                "name": "ZZ Harbor Foods",
+                "name": "ZZ Vendor Delta",
                 "is_company": True,
-                "email": "orderseast@zzharborfoods.com",
+                "email": "orders@zz-vendor-delta.example",
             }
         )
         match = self.AM._ai_match_existing_vendor(
-            {"name": "ZZ Tableware, LLC", "website": "Zzharborfoods.com"}
+            {"name": "ZZ Vendor Epsilon, LLC", "website": "Zz-Vendor-Delta.example"}
         )
-        self.assertEqual(match, harbor)
+        self.assertEqual(match, delta)
 
     def test_a_shared_domain_matches_nothing(self):
         """An ambiguous domain matches nothing and the bill is left without a
@@ -322,14 +322,14 @@ class TestVendorIdentifierMatching(_NoClaudeMixin, TransactionCase):
         self.Partner.create(
             {
                 "name": "ZZ AP Clerk",
-                "parent_id": self.liberty.id,
+                "parent_id": self.alpha.id,
                 "phone": "+1 212-555-0113",
             }
         )
         match = self.AM._ai_match_existing_vendor(
             {"name": "ZZ Anything", "phone": "212.555.0113"}
         )
-        self.assertEqual(match, self.liberty)
+        self.assertEqual(match, self.alpha)
 
     # ------------------------------------------------------------------
     # The plan, and the decode that uses it
@@ -369,14 +369,14 @@ class TestVendorIdentifierMatching(_NoClaudeMixin, TransactionCase):
     def test_the_generated_ubl_carries_the_contact_core_reads(self):
         """The generated UBL carries the seller's phone and email for core to read."""
         xml = generate_peppol_invoice_xml(
-            _extraction(phone="718.555.0121", email="info@zzbluestone.com")
+            _extraction(phone="718.555.0121", email="info@zz-vendor-gamma.example")
         )
         tree = etree.fromstring(xml)
         party = tree.find(".//cac:AccountingSupplierParty//cac:Party", NS)
 
         self.assertEqual(party.find(".//cbc:Telephone", NS).text, "718.555.0121")
         self.assertEqual(
-            party.find(".//cbc:ElectronicMail", NS).text, "info@zzbluestone.com"
+            party.find(".//cbc:ElectronicMail", NS).text, "info@zz-vendor-gamma.example"
         )
 
     def test_no_contact_element_when_there_is_nothing_to_put_in_it(self):
@@ -401,7 +401,7 @@ class TestVendorIdentifierMatching(_NoClaudeMixin, TransactionCase):
         matching.
         """
         extracted = _extraction(
-            name="ZZ Liberty Example Equipment Import (NY)Inc.",
+            name="ZZ Vendor Alpha Equipment Import (NY)Inc.",
             phone="212-555-0112",
         )
         journal = self.env["account.journal"].search(
@@ -417,7 +417,7 @@ class TestVendorIdentifierMatching(_NoClaudeMixin, TransactionCase):
         self.assertFalse(error, error)
         self.assertEqual(
             move.partner_id,
-            self.liberty,
+            self.alpha,
             "the decoder did not resolve the vendor by phone — the plan step "
             "did not run",
         )
@@ -608,7 +608,7 @@ class TestNoVendorIsInvented(_NoClaudeMixin, TransactionCase):
         Partner = self.Partner.with_context(active_test=False)
         before = Partner.search_count([])
         extracted = _extraction(
-            name="ZZ Fleet Card Bank (fuel)", vat="DE000000000",
+            name="ZZ Card Issuer Bank", vat="DE000000000",
             country_code="DE",
         )
         journal = self.env["account.journal"].search(
@@ -764,10 +764,10 @@ class TestVendorCandidates(_NoClaudeMixin, TransactionCase):
         its real bill count and a bill is never filed against a sub-contact.
         """
         parent = self.Partner.create(
-            {"name": "ZZ Hudson Holdings Inc", "is_company": True, "supplier_rank": 3}
+            {"name": "ZZ Vendor Zeta Holdings Inc", "is_company": True, "supplier_rank": 3}
         )
         child = self.Partner.create(
-            {"name": "ZZQXSEVEN Brooklyn Depot", "parent_id": parent.id}
+            {"name": "ZZQXSEVEN Example Depot", "parent_id": parent.id}
         )
         self.assertTrue(child.parent_id, "CONTROL: it really is a child contact")
         self.assertNotIn(
@@ -830,12 +830,12 @@ class TestVendorCandidates(_NoClaudeMixin, TransactionCase):
 
         # CONTROL 4 — offering is not choosing, and the matcher still works.
         self.assertNotEqual(
-            self.env["res.partner"]._ai_find_vendor({"name": "ZZQXSEVEN Brooklyn Depot"}),
+            self.env["res.partner"]._ai_find_vendor({"name": "ZZQXSEVEN Example Depot"}),
             child,
             "a child contact is never CHOSEN as the bill's vendor",
         )
         self.assertEqual(
-            self.env["res.partner"]._ai_find_vendor({"name": "ZZ Hudson Holdings Inc"}),
+            self.env["res.partner"]._ai_find_vendor({"name": "ZZ Vendor Zeta Holdings Inc"}),
             parent,
             "CONTROL: and the matcher has not simply stopped matching",
         )

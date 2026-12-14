@@ -2,9 +2,9 @@
 # License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl).
 """Bank-number shapes, checksums, and which field holds the payee's account.
 
-🔴 WHY THIS FILE EXISTS. The module was written for a European business, where
-"the vendor's account" means one thing: an IBAN. The US deployment is a US business,
-where it means a routing number plus an account number, and the two live in
+🔴 WHY THIS FILE EXISTS. For a European business "the vendor's account" means
+one thing: an IBAN. For a US business it means a routing number plus an
+account number, and the two live in
 different fields and obey different rules. Rather than scatter `iban or
 account_number` through the generator, the post-processing and the bank-side
 guard, the whole question is answered here.

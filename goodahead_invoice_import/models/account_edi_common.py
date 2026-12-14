@@ -64,9 +64,9 @@ class AccountEdiCommon(models.AbstractModel):
 
         Partner = self.env["res.partner"]
 
-        # A source's matching policy overrules core's chain (ADR-0010). Core's
-        # legacy chain matches on phone, email and name, which a structured
-        # source may only propose by, and creates on a miss. Under a
+        # A source's matching policy overrules core's chain. Core's legacy
+        # chain matches on phone, email and name, which a structured source
+        # may only propose by, and creates on a miss. Under a
         # non-default policy neither runs: the vendor is the policy's decision
         # or nobody. The default policy (the AI source) takes the path below.
         policy = Partner._ai_matching_policy()
@@ -163,7 +163,7 @@ class AccountEdiCommon(models.AbstractModel):
                 return super()._import_partner_bank(invoice, bank_details)
             return self._ai_import_vendor_bank(invoice, partner, bank_details, Bank)
 
-        # A strict import never creates a bank account (AC-06, AC-07; see
+        # A strict import never creates a bank account (see
         # `res.partner.bank._find_or_create_bank_account`). On a credit note
         # the vendor's account was only ever recorded, never attached, so
         # there is nothing left to do.
@@ -212,7 +212,7 @@ class AccountEdiCommon(models.AbstractModel):
         if not numbers:
             return
         if Bank._ai_bank_lookup_only():
-            # Strict policy (AC-06, AC-07): only an active account the vendor
+            # Strict policy: only an active account the vendor
             # already holds is used; nothing is created or re-activated. The
             # same lookup as `res.partner.bank._find_or_create_bank_account`
             # does on the search-plan builds.
@@ -321,9 +321,8 @@ class AccountEdiCommon(models.AbstractModel):
         return super()._import_invoice_lines(invoice, tree, xpath, qty_factor)
 
     def _retrieve_line_vals(self, tree, document_type=False, qty_factor=1):
-        """A structured source's line unit through the shared unit codes
-        (send T17, ADR-0013, AC-51), as ``account_edi_ubl.py`` does on later
-        builds: the unit carrying the incoming code, else the company's
+        """A structured source's line unit through the shared unit codes, as
+        ``account_edi_ubl.py`` does on later builds: the unit carrying the incoming code, else the company's
         default unit for unmapped codes or no unit, with a note on the bill; a
         unit of another category than the product's is left out with a note.
         Only while ``_import_invoice_lines`` collects the notes."""

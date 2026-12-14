@@ -37,13 +37,13 @@ class TestAiFindVendorIsCoreFree(TransactionCase):
         cls.us = cls.env.ref("base.us")
         cls.fi = cls.env.ref("base.fi")
 
-        cls.liberty = cls.Partner.create(
+        cls.alpha = cls.Partner.create(
             {
-                "name": "ZZ Liberty Import",
+                "name": "ZZ Vendor Alpha Import",
                 "is_company": True,
                 "supplier_rank": 9,
                 "phone": "+1 212-555-0112",
-                "email": "info@zzlibertyimport.com",
+                "email": "info@zz-vendor-alpha.example",
                 "country_id": cls.us.id,
             }
         )
@@ -123,15 +123,15 @@ class TestAiFindVendorIsCoreFree(TransactionCase):
                     "country_code": "US",
                 }
             ),
-            self.liberty,
+            self.alpha,
         )
 
     def test_it_matches_on_an_email_domain(self):
         self.assertEqual(
             self.Partner._ai_find_vendor(
-                {"name": "ZZ Anything", "email": "purchasing@zzlibertyimport.com"}
+                {"name": "ZZ Anything", "email": "purchasing@zz-vendor-alpha.example"}
             ),
-            self.liberty,
+            self.alpha,
         )
 
     def test_the_three_added_keys_are_tried_in_order_registry_phone_domain(self):
@@ -188,7 +188,7 @@ class TestAiFindVendorIsCoreFree(TransactionCase):
 
     def test_it_matches_on_the_printed_name_last(self):
         self.assertEqual(
-            self.Partner._ai_find_vendor({"name": "zz liberty import"}), self.liberty
+            self.Partner._ai_find_vendor({"name": "zz vendor alpha import"}), self.alpha
         )
 
     def test_a_document_that_identifies_nobody_matches_nobody(self):
@@ -242,7 +242,7 @@ class TestAiFindVendorIsCoreFree(TransactionCase):
                     "country_code": "US",
                 }
             ),
-            self.liberty,
+            self.alpha,
         )
 
     def test_the_booby_trap_really_goes_off(self):
